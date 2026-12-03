@@ -1,55 +1,19 @@
 <div class="details-customization-content">
   <div class="scroll-body">
-    <fieldset data-section="player-ui">
-      <legend>
-        <span>{{localize "SPELLBOOK.Settings.DetailsCustomization.GroupLegend" scope=(localize "SPELLBOOK.Settings.DetailsCustomization.SpellBook") section=(localize "SPELLBOOK.Settings.DetailsCustomization.UIElements")}}</span>
-        <label class="select-all-label">
-          <input type="checkbox" class="select-all">
-          {{localize "ATLAS.Common.SelectAll"}}
-        </label>
-      </legend>
-      {{#each playerUI}}
-        {{> "modules/spell-book/templates/components/setting-item.hbs" this}}
-      {{/each}}
-    </fieldset>
-    <fieldset data-section="player-metadata">
-      <legend>
-        <span>{{localize "SPELLBOOK.Settings.DetailsCustomization.GroupLegend" scope=(localize "SPELLBOOK.Settings.DetailsCustomization.SpellBook") section=(localize "SPELLBOOK.Settings.DetailsCustomization.MetadataElements")}}</span>
-        <label class="select-all-label">
-          <input type="checkbox" class="select-all">
-          {{localize "ATLAS.Common.SelectAll"}}
-        </label>
-      </legend>
-      {{#each playerMetadata}}
-        {{> "modules/spell-book/templates/components/setting-item.hbs" this}}
-      {{/each}}
-    </fieldset>
-    {{#if isGM}}
-      <fieldset data-section="gm-ui">
+    {{#each groups}}
+      <fieldset data-section="{{this.section}}">
         <legend>
-          <span>{{localize "SPELLBOOK.Settings.DetailsCustomization.GroupLegend" scope=(localize "SPELLBOOK.Settings.DetailsCustomization.SpellListManager") section=(localize "SPELLBOOK.Settings.DetailsCustomization.UIElements")}}</span>
+          <span>{{this.label}}</span>
           <label class="select-all-label">
             <input type="checkbox" class="select-all">
             {{localize "ATLAS.Common.SelectAll"}}
           </label>
         </legend>
-        {{#each gmUI}}
+        {{#each this.items}}
           {{> "modules/spell-book/templates/components/setting-item.hbs" this}}
         {{/each}}
       </fieldset>
-      <fieldset data-section="gm-metadata">
-        <legend>
-          <span>{{localize "SPELLBOOK.Settings.DetailsCustomization.GroupLegend" scope=(localize "SPELLBOOK.Settings.DetailsCustomization.SpellListManager") section=(localize "SPELLBOOK.Settings.DetailsCustomization.MetadataElements")}}</span>
-          <label class="select-all-label">
-            <input type="checkbox" class="select-all">
-            {{localize "ATLAS.Common.SelectAll"}}
-          </label>
-        </legend>
-        {{#each gmMetadata}}
-          {{> "modules/spell-book/templates/components/setting-item.hbs" this}}
-        {{/each}}
-      </fieldset>
-    {{/if}}
+    {{/each}}
   </div>
   <footer class="form-footer">
     <button type="submit"><i class="fas fa-save" aria-hidden="true"></i> {{localize "ATLAS.Common.Save"}}</button>

@@ -6,6 +6,7 @@ import {
   getOrCreateSpellListFolder,
   migrateListMappings,
   migrateMoonIdentifier,
+  migratePrepAllowance,
   migrateSpellListFolders,
   migrateSpellListKinds,
   normalizeClassRuleLists,
@@ -62,6 +63,7 @@ Hooks.once('ready', async () => {
     await migrateSpellListKinds();
     await migrateMoonIdentifier();
     await migrateListMappings();
+    await migratePrepAllowance();
     await migrateSpellListFolders();
     await ensureUserSpellDataPages();
     await registerEnabledSpellLists();

@@ -28,7 +28,6 @@ async function onPeddlerTrade({ buyerActor, summary }) {
     const linked = await resolveLinkedScrollSpell(scroll);
     if (!linked) continue;
     const content = await renderTemplate(TEMPLATES.COMPONENTS.SCROLL_PURCHASE, {
-      actorName: buyerActor.name,
       actorUuid: buyerActor.uuid,
       scrollId: scroll.id,
       scrollName: scroll.name,

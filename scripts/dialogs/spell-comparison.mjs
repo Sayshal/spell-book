@@ -39,7 +39,7 @@ export class SpellComparison extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   /** @override */
-  static PARTS = { comparison: { template: TEMPLATES.DIALOGS.SPELL_COMPARISON } };
+  static PARTS = { comparison: { template: TEMPLATES.DIALOGS.SPELL_COMPARISON, scrollable: ['.comparison-table'] } };
 
   /**
    * @param {object} options - Options including spellUuids and optional callbacks

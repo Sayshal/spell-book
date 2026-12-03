@@ -21,7 +21,7 @@ export class PartyCoordinator extends HandlebarsApplicationMixin(ApplicationV2) 
   };
 
   /** @override */
-  static PARTS = { main: { template: TEMPLATES.APPS.PARTY.MAIN } };
+  static PARTS = { main: { template: TEMPLATES.APPS.PARTY.MAIN, scrollable: ['.spell-comparison'] } };
 
   /**
    * @param {object} [opts] - Constructor options

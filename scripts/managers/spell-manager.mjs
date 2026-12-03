@@ -1,10 +1,33 @@
-import { CLASS_IDENTIFIERS, CLASS_RULE_NAMES, FLAGS, HOOKS, MESSAGE_TYPES, MODULE, RITUAL_CASTING_MODES, SETTINGS, SPELL_MODE, SWAP_MODES, SWAP_PERIODS, TEMPLATES } from '../constants.mjs';
+import {
+  CARRYOVER_MODES,
+  CLASS_RULE_NAMES,
+  ENFORCEMENT_MODES,
+  FLAGS,
+  HOOKS,
+  MESSAGE_TYPES,
+  MODULE,
+  RITUAL_CASTING_MODES,
+  SETTINGS,
+  SPELL_MODE,
+  SWAP_MODES,
+  TEMPLATES,
+  VIOLATIONS
+} from '../constants.mjs';
 import { buildClassSpellKey, parseClassSpellKey } from '../data/class-spell-key.mjs';
 import { syncGrantedSpellList } from '../data/custom-lists.mjs';
 import { ClassManager } from './class-manager.mjs';
 import { RuleSet } from './rule-set.mjs';
 
 const { renderTemplate } = foundry.applications.handlebars;
+
+/** @type {string[]} Budget buckets, in the order a save debits them */
+const DEBIT_ORDER = [SWAP_MODES.LEVEL_UP, SWAP_MODES.ASI, SWAP_MODES.SHORT_REST, SWAP_MODES.LONG_REST];
+
+/** @type {string[]} Budget buckets a level-down or an expiring carryover clears */
+export const LEVEL_BUCKETS = [SWAP_MODES.LEVEL_UP, SWAP_MODES.ASI];
+
+/** @type {string[]} Spell kinds the referee budgets separately */
+const KINDS = ['spell', 'cantrip'];
 
 /**
  * Resolve the canonical compendium UUID for a spell, handling owned copies.
@@ -36,16 +59,22 @@ export function buildClassSourceItem(classId) {
   return classId ? `class:${classId}` : '';
 }
 
-/** Spell Manager — static class for spell preparation, cantrip limits, and swap mechanics. */
+/** Spell Manager — static class for spell preparation, cantrip limits, and the preparation referee. */
 export class SpellManager {
   /** @type {WeakMap<object, Map<string, object>>} Actor -> class identifier -> resolved enforcement settings */
   static #settingsCache = new WeakMap();
+
+  /** @type {Map<string, Promise>} Pending allowance credits per actor and class */
+  static #creditQueue = new Map();
 
   /** @type {WeakMap<object, Map<string, number>>} Actor -> class identifier -> maximum cantrips allowed */
   static #cantripMaxCache = new WeakMap();
 
   /** @type {WeakMap<object, Map<string, number>>} Actor -> class identifier -> cantrips currently prepared */
   static #cantripCountCache = new WeakMap();
+
+  /** @type {Map<string, {level: number, school: string, identifier: string}>} Spell UUID -> metadata loaded by primeSpellMeta */
+  static #spellMeta = new Map();
 
   /**
    * Get cantrip and spell enforcement settings for a class.
@@ -124,152 +153,327 @@ export class SpellManager {
   }
 
   /**
-   * Check if a cantrip level-up was detected (new level or increased cantrip max).
-   * @param {object} actor - The actor document
-   * @returns {boolean} Whether a level-up affects cantrips
-   */
-  static checkForCantripLevelUp(actor) {
-    const previousLevel = actor.getFlag(MODULE.ID, FLAGS.PREVIOUS_LEVEL) || 0;
-    const previousMax = actor.getFlag(MODULE.ID, FLAGS.PREVIOUS_CANTRIP_MAX) || 0;
-    const currentLevel = actor.system.details.level;
-    const currentMax = this.#getTotalMaxCantrips(actor);
-    return (previousLevel === 0 && currentLevel > 0) || ((currentLevel > previousLevel || currentMax > previousMax) && previousLevel > 0);
-  }
-
-  /**
-   * Validate whether a cantrip's preparation status can be changed.
-   * @param {object} actor - The actor document
-   * @param {object} spell - The cantrip spell
-   * @param {boolean} isChecked - Whether preparing (true) or unpreparing (false)
-   * @param {number|null} uiCantripCount - Current UI count for optimization
-   * @param {string} classIdentifier - The class identifier
-   * @returns {object} { allowed, message }
-   */
-  static canChangeCantripStatus(actor, spell, isChecked, uiCantripCount, classIdentifier) {
-    if (spell.system.level !== 0) return { allowed: true };
-    if (!classIdentifier) classIdentifier = ClassManager.getSpellClassIdentifier(spell);
-    if (!classIdentifier) return { allowed: true };
-    const settings = this.getSettings(actor, classIdentifier);
-    if (settings.notifyGm && isChecked) {
-      const currentCount = uiCantripCount ?? this.getCurrentCantripCount(actor, classIdentifier);
-      const maxCantrips = this.getMaxCantrips(actor, classIdentifier);
-      if (currentCount >= maxCantrips) {
-        ui.notifications.clear();
-        ui.notifications.info(_loc('SPELLBOOK.Notifications.OverLimitWarningCantrips', { current: currentCount + 1, max: maxCantrips }));
-      }
-    }
-    return { allowed: true };
-  }
-
-  /**
-   * Track a cantrip change for swap management.
-   * @param {object} actor - The actor document
-   * @param {object} spell - The cantrip being changed
-   * @param {boolean} isChecked - Preparing (true) or unpreparing (false)
-   * @param {boolean} isLevelUp - During level-up
-   * @param {boolean} isLongRest - During long rest
-   * @param {string} classIdentifier - The class identifier
-   */
-  static trackCantripChange(actor, spell, isChecked, isLevelUp, isLongRest, classIdentifier) {
-    if (spell.system.level !== 0) return;
-    if (!classIdentifier) {
-      classIdentifier = ClassManager.getSpellClassIdentifier(spell);
-      if (!classIdentifier) return;
-    }
-    const settings = this.getSettings(actor, classIdentifier);
-    const cantripSwapping = settings.cantripSwapping || SWAP_MODES.NONE;
-    if (!isLevelUp && !isLongRest) return;
-    if (cantripSwapping === 'none') return;
-    if (cantripSwapping === SWAP_MODES.LONG_REST && classIdentifier !== CLASS_IDENTIFIERS.WIZARD) return;
-    const period = isLevelUp ? SWAP_PERIODS.LEVEL_UP : SWAP_PERIODS.LONG_REST;
-    const flagName = `${FLAGS.CANTRIP_SWAP_TRACKING}.${classIdentifier}.${period}`;
-    let tracking = actor.getFlag(MODULE.ID, flagName);
-    if (!tracking) {
-      const preparedCantrips = actor.items
-        .filter((i) => i.type === 'spell' && i.system.level === 0 && i.system.prepared === 1 && ClassManager.getSpellClassIdentifier(i) === classIdentifier)
-        .map((i) => i.uuid);
-      tracking = { hasUnlearned: false, unlearned: null, hasLearned: false, learned: null, originalChecked: preparedCantrips };
-      actor.setFlag(MODULE.ID, flagName, tracking);
-    }
-    const spellUuid = spell.uuid;
-    if (!isChecked && tracking.originalChecked.includes(spellUuid)) {
-      if (tracking.unlearned === spellUuid) foundry.utils.mergeObject(tracking, { hasUnlearned: false, unlearned: null });
-      else foundry.utils.mergeObject(tracking, { hasUnlearned: true, unlearned: spellUuid });
-    } else if (isChecked && !tracking.originalChecked.includes(spellUuid)) {
-      if (tracking.learned === spellUuid) foundry.utils.mergeObject(tracking, { hasLearned: false, learned: null });
-      else foundry.utils.mergeObject(tracking, { hasLearned: true, learned: spellUuid });
-    } else if (!isChecked && tracking.learned === spellUuid) {
-      foundry.utils.mergeObject(tracking, { hasLearned: false, learned: null });
-    } else if (isChecked && tracking.unlearned === spellUuid) {
-      foundry.utils.mergeObject(tracking, { hasUnlearned: false, unlearned: null });
-    }
-    actor.setFlag(MODULE.ID, flagName, tracking);
-  }
-
-  /**
-   * Complete the cantrip swap process and reset tracking.
-   * @param {object} actor - The actor document
-   * @param {boolean} isLevelUp - Whether completing a level-up swap
-   */
-  static async completeCantripSwap(actor, isLevelUp) {
-    const allTracking = actor.getFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING) || {};
-    const contextKey = isLevelUp ? SWAP_PERIODS.LEVEL_UP : SWAP_PERIODS.LONG_REST;
-    for (const classId of Object.keys(allTracking)) {
-      if (allTracking[classId]?.[contextKey]) {
-        delete allTracking[classId][contextKey];
-        if (Object.keys(allTracking[classId]).length === 0) delete allTracking[classId];
-      }
-    }
-    if (Object.keys(allTracking).length === 0) await actor.unsetFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING);
-    else await actor.setFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING, allTracking);
-    if (isLevelUp) {
-      await actor.setFlag(MODULE.ID, FLAGS.PREVIOUS_LEVEL, actor.system.details.level);
-      await actor.setFlag(MODULE.ID, FLAGS.PREVIOUS_CANTRIP_MAX, this.#getTotalMaxCantrips(actor));
-    }
-  }
-
-  /**
-   * Complete the cantrip level-up process (updates flags and clears swap tracking).
-   * @param {object} actor - The actor document
-   */
-  static async completeCantripsLevelUp(actor) {
-    await actor.setFlag(MODULE.ID, FLAGS.PREVIOUS_LEVEL, actor.system.details.level);
-    await actor.setFlag(MODULE.ID, FLAGS.PREVIOUS_CANTRIP_MAX, this.#getTotalMaxCantrips(actor));
-    await this.completeCantripSwap(actor, true);
-  }
-
-  /**
-   * Reset long-rest cantrip swap tracking.
-   * @param {object} actor - The actor document
-   * @returns {Promise<void>}
-   */
-  static async resetSwapTracking(actor) {
-    const allTracking = actor.getFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING) || {};
-    for (const classId of Object.keys(allTracking)) {
-      if (allTracking[classId]?.[SWAP_PERIODS.LONG_REST]) {
-        delete allTracking[classId][SWAP_PERIODS.LONG_REST];
-        if (Object.keys(allTracking[classId]).length === 0) delete allTracking[classId];
-      }
-    }
-    if (Object.keys(allTracking).length === 0) await actor.unsetFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING);
-    else await actor.setFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING, allTracking);
-  }
-
-  /**
-   * Prepare an actor for a spell book open.
+   * Sync granted spells and missed level credits before a Spell Book opens.
    * @param {object} actor - The actor opening the spell book
    * @returns {Promise<void>}
    */
   static async handleSpellbookOpen(actor) {
     await syncGrantedSpellList(actor);
-    const classRules = actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES) || {};
-    const hasLongRestSwapping = Object.values(classRules).some((rules) => rules.cantripSwapping === SWAP_MODES.LONG_REST || rules.spellSwapping === SWAP_MODES.LONG_REST);
-    if (!hasLongRestSwapping) return;
-    const tracking = actor.getFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING) || {};
-    const hasCompletedSwaps = Object.values(tracking).some((entry) => entry[SWAP_PERIODS.LONG_REST]?.hasLearned && entry[SWAP_PERIODS.LONG_REST]?.hasUnlearned);
-    if (hasCompletedSwaps) await SpellManager.resetSwapTracking(actor);
-    const longRestFlag = actor.getFlag(MODULE.ID, FLAGS.LONG_REST_COMPLETED);
-    if (longRestFlag === undefined || longRestFlag === null) await actor.setFlag(MODULE.ID, FLAGS.LONG_REST_COMPLETED, true);
+    if (!actor.isOwner) return;
+    for (const classId of Object.keys(actor.spellcastingClasses ?? {})) await this.creditAllowance(actor, classId, SWAP_MODES.LEVEL_UP);
+  }
+
+  /**
+   * The enforcement mode for an actor: its override flag, else the world setting.
+   * @param {object} actor - The actor document
+   * @returns {string} One of ENFORCEMENT_MODES
+   */
+  static getEnforcementMode(actor) {
+    return actor.getFlag(MODULE.ID, FLAGS.PREPARATION_ENFORCEMENT) || game.settings.get(MODULE.ID, SETTINGS.PREPARATION_ENFORCEMENT);
+  }
+
+  /**
+   * The swap carryover mode for an actor: its override flag, else the world setting.
+   * @param {object} actor - The actor document
+   * @returns {string} One of CARRYOVER_MODES
+   */
+  static getCarryover(actor) {
+    return actor.getFlag(MODULE.ID, FLAGS.SWAP_CARRYOVER) || game.settings.get(MODULE.ID, SETTINGS.SWAP_CARRYOVER);
+  }
+
+  /**
+   * Prepared keys currently saved for a class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {string[]} Class spell keys
+   */
+  static getPreparedKeys(actor, classIdentifier) {
+    const flag = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
+    return Array.isArray(flag) ? [] : [...(flag[classIdentifier] ?? [])];
+  }
+
+  /**
+   * Prepared spell UUIDs for a class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {string[]} Spell UUIDs
+   */
+  static getPreparedUuids(actor, classIdentifier) {
+    return this.getPreparedKeys(actor, classIdentifier).map((key) => parseClassSpellKey(key).spellUuid);
+  }
+
+  /**
+   * The swap allowance for a class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {{baseline: string[], spell: object, cantrip: object, spent: {spell: number, cantrip: number}, seen: object}} The allowance
+   */
+  static getAllowance(actor, classIdentifier) {
+    const stored = actor.getFlag(MODULE.ID, FLAGS.PREP_ALLOWANCE)?.[classIdentifier];
+    const seed = {
+      baseline: this.getPreparedKeys(actor, classIdentifier),
+      spell: {},
+      cantrip: {},
+      spent: { spell: 0, cantrip: 0 },
+      seen: { level: actor.spellcastingClasses?.[classIdentifier]?.system?.levels ?? 0 }
+    };
+    return stored ? foundry.utils.mergeObject(seed, foundry.utils.deepClone(stored)) : seed;
+  }
+
+  /**
+   * Total budget in one kind's buckets.
+   * @param {object} bucket - Trigger -> remaining swaps (-1 = any)
+   * @returns {number} Swaps available, Infinity while an "any" window is open
+   */
+  static budgetOf(bucket = {}) {
+    let total = 0;
+    for (const value of Object.values(bucket)) {
+      if (value === -1) return Infinity;
+      if (value > 0) total += value;
+    }
+    return total;
+  }
+
+  /**
+   * Load spell metadata that evaluate needs.
+   * @param {string[]|Set<string>} keysOrUuids - Class spell keys or spell UUIDs
+   * @returns {Promise<void>}
+   */
+  static async primeSpellMeta(keysOrUuids) {
+    const missing = [];
+    for (const entry of keysOrUuids) {
+      const uuid = this.#toUuid(entry);
+      if (this.#spellMeta.has(uuid)) continue;
+      const level = fromUuidSync(uuid, { strict: false })?.system?.level;
+      if (level === undefined) missing.push(uuid);
+    }
+    await Promise.all(
+      missing.map(async (uuid) => {
+        const doc = await fromUuid(uuid).catch(() => null);
+        if (doc) this.#spellMeta.set(uuid, this.#metaOf(doc));
+      })
+    );
+  }
+
+  /**
+   * Level, school and identifier of a spell, read synchronously.
+   * @param {string} uuid - Spell UUID
+   * @returns {{level: number|undefined, school: string|undefined, identifier: string|undefined}} Spell metadata
+   */
+  static spellInfo(uuid) {
+    const cached = this.#spellMeta.get(uuid);
+    if (cached) return cached;
+    return this.#metaOf(fromUuidSync(uuid, { strict: false }));
+  }
+
+  /**
+   * Level, school and identifier of a spell document or index entry.
+   * @param {object|null} doc - Spell document or index entry
+   * @returns {{level: number|undefined, school: string|undefined, identifier: string|undefined}} Spell metadata
+   */
+  static #metaOf(doc) {
+    return { level: doc?.system?.level, school: doc?.system?.school, identifier: doc?.system?.identifier || (doc?.name && dnd5e.utils.formatIdentifier(doc.name)) };
+  }
+
+  /**
+   * Whether a spell counts as a cantrip or a leveled spell.
+   * @param {string} keyOrUuid - Class spell key or spell UUID
+   * @returns {'spell'|'cantrip'} The kind
+   */
+  static kindOf(keyOrUuid) {
+    return this.spellInfo(this.#toUuid(keyOrUuid)).level === 0 ? 'cantrip' : 'spell';
+  }
+
+  /**
+   * The spell UUID of a class spell key, or the UUID itself.
+   * @param {string} keyOrUuid - Class spell key or spell UUID
+   * @returns {string} Spell UUID
+   */
+  static #toUuid(keyOrUuid) {
+    // ponytail: a key's class segment has no dot; every UUID's first segment does
+    return keyOrUuid.split(':')[0].includes('.') ? keyOrUuid : parseClassSpellKey(keyOrUuid).spellUuid;
+  }
+
+  /**
+   * Load what evaluate needs, then evaluate a proposed prepared set.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string[]} proposedKeys - Class spell keys the player wants prepared
+   * @param {object} [allowance] - From getAllowance; read from the actor when omitted
+   * @returns {Promise<object>} The receipt, with the enforcement mode attached
+   */
+  static async review(actor, classIdentifier, proposedKeys, allowance = this.getAllowance(actor, classIdentifier)) {
+    await this.primeSpellMeta([...proposedKeys, ...allowance.baseline]);
+    const policy = await RuleSet.getPolicy(actor, classIdentifier);
+    const receipt = this.evaluate(actor, classIdentifier, proposedKeys, { policy, allowance });
+    receipt.mode = this.getEnforcementMode(actor);
+    return receipt;
+  }
+
+  /**
+   * Warn that a save was blocked, listing the rules it broke.
+   * @param {object} receipt - The blocked receipt
+   */
+  static notifyBlocked(receipt) {
+    const issues = receipt.violations.filter((v) => !v.warning).map((v) => this.describeViolation(v));
+    ui.notifications.warn(_loc('SPELLBOOK.Referee.Blocked', { issues: issues.join('; ') }));
+  }
+
+  /**
+   * Compare a proposed prepared set for one class against its baseline and policy.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string[]|Set<string>} proposedKeys - Class spell keys the player wants prepared
+   * @param {object} [options] - Evaluation inputs
+   * @param {object|null} [options.policy] - From RuleSet.getPolicy; null when the class is not on the actor
+   * @param {object} [options.allowance] - From getAllowance; read from the actor when omitted
+   * @returns {{adds: string[], drops: string[], counts: object, caps: object, charge: object, due: object, budget: object, violations: Array<{key: string|null, code: string, data: object, warning: (boolean|undefined)}>, ok: boolean}} The receipt
+   */
+  static evaluate(actor, classIdentifier, proposedKeys, { policy = null, allowance } = {}) {
+    allowance ??= this.getAllowance(actor, classIdentifier);
+    const granted = this.#grantedUuids(actor, classIdentifier);
+    const uuidOf = (key) => parseClassSpellKey(key).spellUuid;
+    const kindOf = (key) => this.kindOf(key);
+    const countable = (key) => !granted.has(uuidOf(key));
+    const proposal = [...proposedKeys].filter(countable);
+    const proposalSet = new Set(proposal);
+    const baseline = new Set((allowance.baseline ?? []).filter(countable));
+    const adds = proposal.filter((key) => !baseline.has(key)).sort();
+    const drops = [...baseline].filter((key) => !proposalSet.has(key)).sort();
+    const violations = [];
+    const flag = (keys, code, data = {}) => {
+      for (const key of keys) violations.push({ key, code, data });
+    };
+    const receipt = { adds, drops, counts: {}, caps: {}, charge: {}, due: {}, budget: {}, violations, ok: true };
+    if (!policy) return receipt;
+    for (const kind of KINDS) {
+      const kindAdds = adds.filter((key) => kindOf(key) === kind);
+      const kindDrops = drops.filter((key) => kindOf(key) === kind);
+      const count = proposal.filter((key) => kindOf(key) === kind).length;
+      const cap = kind === 'spell' ? policy.capSpells : policy.capCantrips;
+      const charge = Math.min(kindAdds.length, kindDrops.length);
+      const due = Math.max(0, charge - (allowance.spent?.[kind] ?? 0));
+      const budget = this.budgetOf(allowance[kind]);
+      receipt.counts[kind] = count;
+      receipt.caps[kind] = cap;
+      receipt.charge[kind] = charge;
+      receipt.due[kind] = due;
+      receipt.budget[kind] = budget;
+      if (due > budget) flag(kindAdds.slice(-(due - budget)), VIOLATIONS.NO_SWAP, { kind, budget, when: policy.triggers[kind].map((t) => t.mode) });
+      if (cap > 0 && count > cap) {
+        if (kindAdds.length) flag(kindAdds.slice(-(count - cap)), VIOLATIONS.OVER_CAP, { kind, cap, count });
+        else violations.push({ key: null, code: VIOLATIONS.OVER_CAP, data: { kind, cap, count }, warning: true });
+      }
+    }
+    if (policy.school) {
+      const offSchool = (key) => kindOf(key) === 'spell' && !policy.school.schools.includes(this.spellInfo(uuidOf(key)).school);
+      const used = proposal.filter(offSchool).length;
+      const over = used - policy.school.offSchoolAllowed;
+      if (over > 0) flag(adds.filter(offSchool).slice(-over), VIOLATIONS.OFF_SCHOOL, { schools: policy.school.schools, allowed: policy.school.offSchoolAllowed, used });
+    }
+    if (policy.fixed.size)
+      flag(
+        drops.filter((key) => policy.fixed.has(this.spellInfo(uuidOf(key)).identifier)),
+        VIOLATIONS.FIXED
+      );
+    receipt.ok = !violations.some((v) => !v.warning);
+    return receipt;
+  }
+
+  /**
+   * Credit a class's swap allowance from a trigger.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string} trigger - SWAP_MODES.LEVEL_UP (also credits ASI), LONG_REST or SHORT_REST
+   * @param {object} [options] - Credit options
+   * @param {number} [options.level] - The class level now; read from the actor when omitted
+   * @param {number} [options.previousLevel] - The level before a level change, for a class with no allowance yet
+   * @param {string} [options.restId] - Unique id of the rest; a repeated id is not credited again
+   * @returns {Promise<object|null>} The written allowance, or null when nothing changed
+   */
+  static creditAllowance(actor, classIdentifier, trigger, options = {}) {
+    const key = `${actor.uuid}:${classIdentifier}`;
+    const run = (this.#creditQueue.get(key) ?? Promise.resolve()).then(() => this.#creditAllowance(actor, classIdentifier, trigger, options));
+    const tail = run.catch(() => {});
+    this.#creditQueue.set(key, tail);
+    tail.then(() => this.#creditQueue.get(key) === tail && this.#creditQueue.delete(key));
+    return run;
+  }
+
+  /**
+   * Apply one allowance credit. See creditAllowance.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string} trigger - The credit trigger
+   * @param {object} options - Credit options
+   * @param {number} [options.level] - The class level now
+   * @param {number} [options.previousLevel] - The level before a level change
+   * @param {string} [options.restId] - Rest stamp
+   * @returns {Promise<object|null>} The written allowance, or null when nothing changed
+   * @private
+   */
+  static async #creditAllowance(actor, classIdentifier, trigger, { level, previousLevel, restId } = {}) {
+    const policy = await RuleSet.getPolicy(actor, classIdentifier);
+    if (!policy) return null;
+    level ??= policy.level;
+    const stored = actor.getFlag(MODULE.ID, FLAGS.PREP_ALLOWANCE)?.[classIdentifier];
+    const allowance = this.getAllowance(actor, classIdentifier);
+    if (!stored) allowance.seen.level = previousLevel ?? level;
+    const expire = this.getCarryover(actor) === CARRYOVER_MODES.EXPIRE;
+    const before = JSON.stringify(allowance);
+    let credited = false;
+    const credit = (kind, mode, count, times) => {
+      if (times <= 0) return;
+      const bucket = allowance[kind];
+      const current = bucket[mode] ?? 0;
+      bucket[mode] = count === 0 || current === -1 ? -1 : expire ? count : Math.max(0, current) + count * times;
+      credited = true;
+    };
+    if (trigger === SWAP_MODES.LEVEL_UP) {
+      const seen = Math.max(allowance.seen.level ?? level, allowance.seen.maxLevel ?? 0);
+      allowance.seen.maxLevel = Math.max(seen, level);
+      if (level > seen) {
+        for (const kind of KINDS) {
+          for (const t of policy.triggers[kind]) {
+            const gained = (at) => at > seen && at <= level && at >= t.minLevel;
+            if (t.mode === SWAP_MODES.LEVEL_UP) credit(kind, t.mode, t.count, Math.max(0, level - Math.max(seen, t.minLevel - 1)));
+            if (t.mode === SWAP_MODES.ASI) credit(kind, t.mode, t.count, policy.asiLevels.filter(gained).length);
+          }
+        }
+      } else if (level < seen) {
+        for (const kind of KINDS) for (const mode of LEVEL_BUCKETS) if (allowance[kind][mode]) allowance[kind][mode] = 0;
+        credited = true;
+      }
+      allowance.seen.level = level;
+    } else if (trigger === SWAP_MODES.LONG_REST || trigger === SWAP_MODES.SHORT_REST) {
+      const stamp = trigger === SWAP_MODES.LONG_REST ? 'longRest' : 'shortRest';
+      if (restId === undefined || allowance.seen[stamp] === restId) return null;
+      allowance.seen[stamp] = restId;
+      for (const kind of KINDS) {
+        for (const t of policy.triggers[kind]) {
+          if (level < t.minLevel) continue;
+          const refills = t.mode === SWAP_MODES.SHORT_REST || (t.mode === SWAP_MODES.LONG_REST && trigger === SWAP_MODES.LONG_REST);
+          if (!refills) continue;
+          allowance[kind][t.mode] = t.count || -1;
+          credited = true;
+        }
+        if (trigger === SWAP_MODES.LONG_REST && expire) {
+          for (const mode of LEVEL_BUCKETS) {
+            if (!allowance[kind][mode]) continue;
+            allowance[kind][mode] = 0;
+            credited = true;
+          }
+        }
+      }
+    }
+    if (credited) {
+      allowance.baseline = this.getPreparedKeys(actor, classIdentifier);
+      allowance.spent = { spell: 0, cantrip: 0 };
+    }
+    if (stored && JSON.stringify(allowance) === before) return null;
+    await actor.update({ [`flags.${MODULE.ID}.${FLAGS.PREP_ALLOWANCE}.${classIdentifier}`]: allowance });
+    ATLAS.log(3, 'Swap allowance credited', { actorName: actor.name, classIdentifier, trigger, level, restId, allowance });
+    return allowance;
   }
 
   /**
@@ -314,143 +518,244 @@ export class SpellManager {
    */
   static getSpellPreparationStatus(_actor, spell, classIdentifier, batchData) {
     if (!classIdentifier) classIdentifier = ClassManager.getSpellClassIdentifier(spell);
-    if (spell.aggregatedModes) return { prepared: spell.aggregatedModes.isPreparedForCheckbox, disabled: false, disabledReason: '' };
     const spellUuid = spell.compendiumUuid || spell.uuid;
     const spellKey = buildClassSpellKey(classIdentifier, spellUuid);
     return { prepared: batchData.classPreparedSpells.includes(spellKey), disabled: false, disabledReason: '' };
   }
 
   /**
-   * Validate whether a spell's preparation status can be changed.
+   * Whether the save gate refuses a receipt.
    * @param {object} actor - The actor document
-   * @param {object} spell - The spell being modified
-   * @param {boolean} isChecked - Preparing (true) or unpreparing (false)
-   * @param {boolean} _wasPrepared - Whether the spell was previously prepared (unused)
-   * @param {boolean} _isLevelUp - During level-up (unused)
-   * @param {boolean} _isLongRest - During long rest (unused)
-   * @param {string} classIdentifier - The class identifier
-   * @param {number} currentPrepared - Current prepared spell count
-   * @param {number} maxPrepared - Maximum allowed prepared spells
-   * @returns {object} { allowed, message }
+   * @param {object} receipt - Receipt from evaluate
+   * @param {boolean} [override] - Save even when the referee objects
+   * @returns {boolean} Whether the save is blocked
    */
-  static canChangeSpellStatus(actor, spell, isChecked, _wasPrepared, _isLevelUp, _isLongRest, classIdentifier, currentPrepared, maxPrepared) {
-    if (spell.system.level === 0) return { allowed: true };
-    if (!classIdentifier) classIdentifier = ClassManager.getSpellClassIdentifier(spell);
-    if (!classIdentifier) return { allowed: true };
-    const settings = this.getSettings(actor, classIdentifier);
-    if (settings.notifyGm && isChecked && currentPrepared >= maxPrepared) {
-      ui.notifications.clear();
-      ui.notifications.info(_loc('SPELLBOOK.Notifications.OverLimitWarningSpells', { current: currentPrepared + 1, max: maxPrepared }));
-    }
-    return { allowed: true };
+  static isBlocked(actor, receipt, override = false) {
+    if (receipt.ok || override) return false;
+    const mode = this.getEnforcementMode(actor);
+    return mode === ENFORCEMENT_MODES.BLOCK || (mode !== ENFORCEMENT_MODES.OFF && receipt.violations.some((v) => v.code === VIOLATIONS.FIXED));
   }
 
   /**
-   * Save prepared spells for a specific class.
+   * Save prepared spells for a specific class through the referee's gate.
+   * In `block` mode an invalid proposal is refused unless `override` is set; otherwise items, the prepared flag and the
+   * allowance debit are written together.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
    * @param {object} classSpellData - Spell data keyed by classSpellKey
-   * @returns {Promise<{ added: object[], removed: object[] }>} Prepared-spell changes
+   * @param {object} [options] - Save options
+   * @param {boolean} [options.override] - Save even when the referee objects (GM approval)
+   * @param {boolean} [options.report] - Whisper the GM a report of violations and overrides; the Spell Book sends its own
+   * @returns {Promise<{blocked: true, receipt: object}|{changes: {added: object[], removed: object[]}, receipt: object}>} The outcome
    */
-  static async saveClassSpecificPreparedSpells(actor, classIdentifier, classSpellData) {
-    ATLAS.log(3, 'Saving class-specific prepared spells', { actorName: actor.name, classIdentifier, spellCount: Object.keys(classSpellData).length });
+  static async saveClassSpecificPreparedSpells(actor, classIdentifier, classSpellData, { override = false, report = true } = {}) {
+    ATLAS.log(3, 'Saving class-specific prepared spells', { actorName: actor.name, classIdentifier, spellCount: Object.keys(classSpellData).length, override });
+    const proposedKeys = Object.keys(classSpellData).filter((key) => classSpellData[key].isPrepared);
+    const allowance = this.getAllowance(actor, classIdentifier);
+    const receipt = await this.review(actor, classIdentifier, proposedKeys, allowance);
+    if (this.isBlocked(actor, receipt, override)) {
+      ATLAS.log(3, 'Preparation save blocked by the referee', { actorName: actor.name, classIdentifier, violations: receipt.violations });
+      return { blocked: true, receipt };
+    }
+    receipt.override = override && !receipt.ok;
     const classes = ClassManager.detectSpellcastingClasses(actor);
     const defaultPrepMode = classes[classIdentifier]?.preparationMode || SPELL_MODE.SPELL;
     const changes = this.#computeChanges(classSpellData);
     const updates = await this.#buildSpellUpdates(actor, classIdentifier, classSpellData, defaultPrepMode);
     await this.#applyItemChanges(actor, updates.spellsToCreate, updates.spellsToUpdate, updates.spellIdsToRemove);
-    await this.#updateFlags(actor, classIdentifier, updates.preparedSpellKeys);
+    await this.#updateFlags(actor, classIdentifier, updates.preparedSpellKeys, this.#debit(allowance, receipt));
     this.#cantripCountCache.delete(actor);
     ATLAS.log(3, 'Class-specific prepared spells saved', { actorName: actor.name, classIdentifier });
-    Hooks.callAll(HOOKS.PREPARATION_SAVED, { actor, classIdentifier, changes });
-    return changes;
+    if (report) await this.sendNotification({ actor, classChanges: { [classIdentifier]: this.reportEntry(actor, classIdentifier, changes, receipt) } });
+    Hooks.callAll(HOOKS.PREPARATION_SAVED, { actor, classIdentifier, changes, receipt });
+    return { changes, receipt };
   }
 
   /**
-   * Clean up stale preparation flags that don't match actual spells.
-   * @param {object} actor - The actor document
-   */
-  static async cleanupStalePreparationFlags(actor) {
-    const preparedByClass = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
-    let hasChanges = false;
-    for (const [classIdentifier, spellKeys] of Object.entries(preparedByClass)) {
-      const cleanedKeys = [];
-      for (const spellKey of spellKeys) {
-        const { spellUuid } = parseClassSpellKey(spellKey);
-        const actualSpell = actor.itemTypes.spell.find((s) => (s._stats?.compendiumSource === spellUuid || s.uuid === spellUuid) && ClassManager.getSpellClassIdentifier(s) === classIdentifier);
-        if (actualSpell) cleanedKeys.push(spellKey);
-        else hasChanges = true;
-      }
-      preparedByClass[classIdentifier] = cleanedKeys;
-    }
-    if (hasChanges) await actor.setFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS, preparedByClass);
-  }
-
-  /**
-   * Remove cantrip entries from class-specific prepared spell tracking.
+   * Spells no longer on a class's spell list; for a spellbook class, leveled spells no longer in its spellbook.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
+   * @param {string[]} uuids - Spell UUIDs to check
+   * @returns {Promise<string[]>} The UUIDs that are off the list
    */
-  static async cleanupCantripsForClass(actor, classIdentifier) {
-    const preparedByClass = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
-    if (!preparedByClass[classIdentifier]) return;
-    const cleanedSpells = [];
-    for (const classSpellKey of preparedByClass[classIdentifier]) {
-      const { spellUuid } = parseClassSpellKey(classSpellKey);
-      const spell = fromUuidSync(spellUuid);
-      if (spell && spell.system.level !== 0) cleanedSpells.push(classSpellKey);
-    }
-    if (cleanedSpells.length !== preparedByClass[classIdentifier].length) {
-      preparedByClass[classIdentifier] = cleanedSpells;
-      await actor.setFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS, preparedByClass);
-    }
+  static async staleUuids(actor, classIdentifier, uuids) {
+    const policy = await RuleSet.getPolicy(actor, classIdentifier);
+    if (!policy?.listUuids.size || !uuids.length) return [];
+    await this.primeSpellMeta(uuids);
+    return uuids.filter((uuid) => (policy.bookUuids && this.spellInfo(uuid).level > 0 ? !policy.bookUuids.has(uuid) : !policy.listUuids.has(uuid)));
   }
 
   /**
-   * Send GM notification with spell/cantrip changes and over-limit warnings.
-   * @param {object} notificationData - { actorName, classChanges }
+   * Save a list of spell UUIDs as a class's prepared set through the save gate.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string[]} uuids - UUIDs to mark prepared; every other prepared spell of the class is released
+   * @param {object} [options] - Options passed to saveClassSpecificPreparedSpells
+   * @returns {Promise<object>} `{blocked, receipt}` or `{changes, receipt}`
    */
-  static async sendNotification(notificationData) {
-    const { actorName, classChanges } = notificationData;
-    const toRow = (s) => ({ link: s.uuid ? `@UUID[${s.uuid}]{${s.name}}` : s.name, level: s.level ?? 0 });
-    const byName = (a, b) => (a.name || '').localeCompare(b.name || '');
+  static async savePreparedUuids(actor, classIdentifier, uuids, options = {}) {
+    const current = new Set(this.getPreparedUuids(actor, classIdentifier));
+    for (const item of actor.itemTypes.spell) {
+      if (item.system.prepared !== 1 || item.system.method === SPELL_MODE.RITUAL || !this.#isCountable(item)) continue;
+      if (ClassManager.getSpellClassIdentifier(item) === classIdentifier) current.add(getCanonicalSpellUuid(item));
+    }
+    const target = new Set(uuids);
+    const candidates = new Set();
+    if (RuleSet.getClassRules(actor, classIdentifier).ritualCasting === RITUAL_CASTING_MODES.ALWAYS) {
+      const policy = await RuleSet.getPolicy(actor, classIdentifier);
+      for (const uuid of policy?.bookUuids ?? policy?.listUuids ?? []) candidates.add(uuid);
+    }
+    const classSpellData = {};
+    const all = [...new Set([...current, ...target, ...candidates])];
+    const spells = await Promise.all(all.map((uuid) => fromUuid(uuid)));
+    for (const [i, uuid] of all.entries()) {
+      const spell = spells[i];
+      if (!spell) continue;
+      if (!current.has(uuid) && !target.has(uuid) && !spell.system?.properties?.has?.('ritual')) continue;
+      classSpellData[buildClassSpellKey(classIdentifier, uuid)] = {
+        uuid,
+        isPrepared: target.has(uuid),
+        wasPrepared: current.has(uuid),
+        spellLevel: spell.system?.level ?? 0,
+        name: spell.name || '',
+        isRitual: spell.system?.properties?.has?.('ritual') ?? false
+      };
+    }
+    return this.saveClassSpecificPreparedSpells(actor, classIdentifier, classSpellData, options);
+  }
+
+  /**
+   * Describe a swap budget for one kind, or null when there is none.
+   * @param {number} budget - Budget from budgetOf
+   * @param {'Spells'|'Cantrips'} kind - Lang key suffix
+   * @returns {string|null} Budget text
+   */
+  static describeBudget(budget, kind) {
+    if (!budget) return null;
+    if (budget === Infinity) return _loc(`SPELLBOOK.Referee.Budget.Any${kind}`);
+    return _loc(`SPELLBOOK.Referee.Budget.${kind}.${game.i18n.pluralRules.select(budget)}`, { count: budget });
+  }
+
+  /**
+   * Localized reason for a referee violation.
+   * @param {{code: string, data: object}} violation - The violation
+   * @returns {string} Reason text
+   */
+  static describeViolation({ code, data = {} }) {
+    const schools = (data.schools ?? []).map((s) => _loc(CONFIG.DND5E.spellSchools[s]?.label ?? s)).join('/');
+    if (code === VIOLATIONS.NO_SWAP && !data.when?.length) return _loc('SPELLBOOK.Referee.Violation.NO_SWAP_NEVER');
+    const when = game.i18n.getListFormatter({ type: 'disjunction' }).format((data.when ?? []).map((mode) => _loc(`SPELLBOOK.Referee.SwapWhen.${mode}`)));
+    return _loc(`SPELLBOOK.Referee.Violation.${code}`, { ...data, schools, when, max: data.max ?? data.cap ?? data.maxLevel ?? 0 });
+  }
+
+  /**
+   * Send GM notification with spell/cantrip changes and referee violations.
+   * @param {object} notificationData - Report data
+   * @param {object} notificationData.actor - The actor whose spells changed
+   * @param {object} notificationData.classChanges - Entries from reportEntry, keyed by class id
+   */
+  static async sendNotification({ actor, classChanges }) {
+    const toRow = (added) => (s) => ({ added, name: s.name, link: s.uuid ? `@UUID[${s.uuid}]{${s.name}}` : s.name, level: s.level ?? 0 });
+    const byName = (a, b) => (a.level ?? 0) - (b.level ?? 0) || (a.name || '').localeCompare(b.name || '', game.i18n.lang);
     const processedClassChanges = Object.values(classChanges)
       .map((data) => {
-        const removed = [...(data.changes?.removed ?? [])].sort(byName).map(toRow);
-        const added = [...(data.changes?.added ?? [])].sort(byName).map(toRow);
-        const overLimits = {
-          cantrips: { ...data.overLimits.cantrips, overCount: data.overLimits.cantrips.current - data.overLimits.cantrips.max },
-          spells: { ...data.overLimits.spells, overCount: data.overLimits.spells.current - data.overLimits.spells.max }
-        };
-        const hasRows = removed.length > 0 || added.length > 0;
-        const hasChanges = hasRows || data.overLimits.cantrips.isOver || data.overLimits.spells.isOver;
-        return { className: data.className, removed, added, hasRows, overLimits, hasChanges };
+        const rows = [...(data.changes?.added ?? []).map(toRow(true)), ...(data.changes?.removed ?? []).map(toRow(false))].sort(byName);
+        const violations = (data.receipt?.violations ?? []).map((v) => {
+          const uuid = v.key ? parseClassSpellKey(v.key).spellUuid : null;
+          const name = uuid ? (fromUuidSync(uuid, { strict: false })?.name ?? uuid) : '';
+          return { spell: uuid ? `@UUID[${uuid}]{${name}}` : '', reason: this.describeViolation(v), warning: !!v.warning };
+        });
+        const hasRows = rows.length > 0;
+        const override = !!data.receipt?.override;
+        const hasChanges = hasRows || violations.length > 0 || override;
+        return { className: data.className, rows, hasRows, violations, override, hasChanges };
       })
       .filter((c) => c.hasChanges);
     if (processedClassChanges.length === 0) return;
-    const content = await renderTemplate(TEMPLATES.COMPONENTS.CANTRIP_NOTIFICATION, { actorName, classChanges: processedClassChanges });
-    await ChatMessage.create({ content, whisper: game.users.filter((u) => u.isGM).map((u) => u.id), flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.UPDATE_REPORT } } });
+    const content = await renderTemplate(TEMPLATES.COMPONENTS.CANTRIP_NOTIFICATION, {
+      subtitle: processedClassChanges.map((c) => c.className).join(' · '),
+      multiple: processedClassChanges.length > 1,
+      classChanges: processedClassChanges
+    });
+    await ChatMessage.create({
+      content,
+      speaker: ChatMessage.getSpeaker({ actor }),
+      whisper: game.users.filter((u) => u.isGM).map((u) => u.id),
+      flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.UPDATE_REPORT } }
+    });
   }
 
   /**
-   * Attempt to auto-detect the owning class for a spell.
+   * Build one class's entry for the GM report: the change rows when Report Changes is on, the rule issues when enforcement is on.
    * @param {object} actor - The actor document
-   * @param {object} spell - The spell to analyze
-   * @param {object} [classSpellData] - Class spell data for lookup
-   * @returns {string|null} The class identifier or null
+   * @param {string} classIdentifier - The class identifier
+   * @param {object} changes - Added and removed spells from the save
+   * @param {object} receipt - The referee receipt
+   * @returns {object} The class entry for sendNotification
    */
-  static attemptToDetectClassIdentifier(actor, spell, classSpellData = null) {
-    const classIdentifiers = Object.keys(actor.spellcastingClasses || {});
-    if (classIdentifiers.length === 0) return null;
-    if (classIdentifiers.length === 1) return classIdentifiers[0];
-    if (classSpellData) {
-      const spellUuid = spell.compendiumUuid || spell.uuid;
-      for (const classIdentifier of classIdentifiers) {
-        const classData = classSpellData[classIdentifier];
-        if (classData?.spells?.some((s) => s.compendiumUuid === spellUuid || s.uuid === spellUuid)) return classIdentifier;
+  static reportEntry(actor, classIdentifier, changes, receipt) {
+    const broadcast = this.getSettings(actor, classIdentifier).notifyGm;
+    const enforced = receipt.mode !== ENFORCEMENT_MODES.OFF;
+    return { className: actor.spellcastingClasses?.[classIdentifier]?.name ?? classIdentifier, changes: broadcast ? changes : null, receipt: enforced ? receipt : null };
+  }
+
+  /**
+   * Spend a receipt's due swaps from the allowance.
+   * Adds that filled empty slots join the baseline.
+   * @param {object} allowance - The allowance from getAllowance (mutated)
+   * @param {object} receipt - The evaluate receipt
+   * @returns {object} The debited allowance
+   * @private
+   */
+  static #debit(allowance, receipt) {
+    for (const kind of KINDS) {
+      let due = receipt.due?.[kind] ?? 0;
+      for (const mode of DEBIT_ORDER) {
+        if (due <= 0) break;
+        const value = allowance[kind][mode];
+        if (value === -1) {
+          allowance[kind][mode] = 0;
+          due = 0;
+        } else if (value > 0) {
+          const take = Math.min(value, due);
+          allowance[kind][mode] = value - take;
+          due -= take;
+        }
       }
+      allowance.spent[kind] = Math.max(allowance.spent[kind] ?? 0, receipt.charge?.[kind] ?? 0);
+      const kindAdds = receipt.adds.filter((key) => this.kindOf(key) === kind);
+      const growth = kindAdds.length - (receipt.charge?.[kind] ?? 0);
+      if (growth > 0) allowance.baseline = [...allowance.baseline, ...kindAdds.slice(0, growth)];
     }
-    return null;
+    return allowance;
+  }
+
+  /**
+   * Canonical UUIDs of the actor's spells outside the cap for a class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {Set<string>} Canonical spell UUIDs
+   * @private
+   */
+  static #grantedUuids(actor, classIdentifier) {
+    const granted = new Set();
+    for (const item of actor.itemTypes.spell) {
+      if (this.#isCountable(item)) continue;
+      const itemClass = ClassManager.getSpellClassIdentifier(item);
+      if (itemClass && itemClass !== classIdentifier) continue;
+      granted.add(getCanonicalSpellUuid(item));
+    }
+    return granted;
+  }
+
+  /**
+   * Whether an owned spell counts against a preparation cap.
+   * @param {object} item - The spell item
+   * @returns {boolean} False for always-prepared, granted, innate and at-will spells
+   * @private
+   */
+  static #isCountable(item) {
+    return item.system.prepared !== 2 && !item.flags?.dnd5e?.cachedFor && ![SPELL_MODE.INNATE, SPELL_MODE.AT_WILL].includes(item.system.method);
   }
 
   /**
@@ -485,9 +790,11 @@ export class SpellManager {
     const preparedSpellKeys = [];
     const classRules = RuleSet.getClassRules(actor, classIdentifier);
     const ritualCasting = classRules.ritualCasting || RITUAL_CASTING_MODES.NONE;
+    const granted = this.#grantedUuids(actor, classIdentifier);
     for (const [classSpellKey, spellInfo] of Object.entries(classSpellData)) {
       const { uuid, isPrepared, wasPrepared, spellLevel, preparationMode, isRitual } = spellInfo;
       const actualPrepMode = spellLevel > 0 ? preparationMode || defaultPrepMode : SPELL_MODE.SPELL;
+      if (isPrepared && granted.has(uuid)) continue;
       if (isPrepared) {
         preparedSpellKeys.push(classSpellKey);
         await this.#ensureSpellOnActor(actor, uuid, classIdentifier, actualPrepMode, spellsToCreate, spellsToUpdate);
@@ -527,17 +834,21 @@ export class SpellManager {
   }
 
   /**
-   * Update preparation flags after saving.
+   * Write the prepared keys and the debited allowance in one actor update.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
    * @param {string[]} preparedSpellKeys - Keys of prepared spells
+   * @param {object} allowance - The debited allowance
    * @private
    */
-  static async #updateFlags(actor, classIdentifier, preparedSpellKeys) {
+  static async #updateFlags(actor, classIdentifier, preparedSpellKeys, allowance) {
     const preparedByClass = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
-    const sanitized = Array.isArray(preparedByClass) ? {} : preparedByClass;
+    const sanitized = Array.isArray(preparedByClass) ? {} : foundry.utils.deepClone(preparedByClass);
     sanitized[classIdentifier] = preparedSpellKeys;
-    await actor.setFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS, sanitized);
+    await actor.update({
+      [`flags.${MODULE.ID}.${FLAGS.PREPARED_SPELLS_BY_CLASS}`]: sanitized,
+      [`flags.${MODULE.ID}.${FLAGS.PREP_ALLOWANCE}.${classIdentifier}`]: allowance
+    });
     await this.#cleanupUnpreparedSpells(actor);
   }
 
@@ -557,7 +868,7 @@ export class SpellManager {
     const matchingSpells = allMatchingSpells.filter((i) => {
       const spellClassId = ClassManager.getSpellClassIdentifier(i);
       if (spellClassId && spellClassId !== classIdentifier) return false;
-      return i.system.prepared !== 2 && !i.flags?.dnd5e?.cachedFor && ![SPELL_MODE.INNATE, SPELL_MODE.AT_WILL].includes(i.system.method);
+      return this.#isCountable(i);
     });
     const existingPrepared = matchingSpells.find((s) => s.system.method !== SPELL_MODE.RITUAL && s.system.prepared === 1);
     if (existingPrepared) {
@@ -641,7 +952,7 @@ export class SpellManager {
     const matchingSpells = actor.itemTypes.spell.filter((s) => {
       if (s._stats?.compendiumSource !== uuid && s.uuid !== uuid) return false;
       if (ClassManager.getSpellClassIdentifier(s) !== classIdentifier) return false;
-      return s.system.prepared !== 2 && !s.flags?.dnd5e?.cachedFor && ![SPELL_MODE.INNATE, SPELL_MODE.AT_WILL].includes(s.system.method);
+      return this.#isCountable(s);
     });
     if (matchingSpells.length === 0) return;
     let targetSpell = matchingSpells.find((s) => s.system.prepared === 1 && s.system.method !== SPELL_MODE.RITUAL);
@@ -705,16 +1016,14 @@ export class SpellManager {
   }
 
   /**
-   * Get total max cantrips across all spellcasting classes.
+   * A class or subclass scale value, such as `spells-known`.
    * @param {object} actor - The actor document
-   * @returns {number} Total max cantrips
-   * @private
+   * @param {string} classIdentifier - The class identifier
+   * @param {string} key - Scale value identifier
+   * @returns {number} The scale value, or 0
    */
-  static #getTotalMaxCantrips(actor) {
-    const classes = ClassManager.detectSpellcastingClasses(actor);
-    let total = 0;
-    for (const identifier of Object.keys(classes)) total += this.getMaxCantrips(actor, identifier);
-    return total;
+  static getScaleValue(actor, classIdentifier, key) {
+    return Number(this.#getScaleValuesForClass(actor, classIdentifier)?.[key]?.value) || 0;
   }
 
   /**

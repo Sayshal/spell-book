@@ -1,0 +1,27 @@
+<div class="spell-book-chat-message sb-card prep-approval">
+  {{> "modules/spell-book/templates/components/card-header.hbs" icon="fa-gavel" title=(localize 'SPELLBOOK.Referee.Approval.Title') subtitle=className}}
+  <div class="sb-card-body">
+    <ul class="sb-card-rows">
+      {{#each rows}}
+        <li class="{{#if this.added}}added{{else}}removed{{/if}}"><span class="sb-pm">{{#if this.added}}+{{else}}&minus;{{/if}}</span><span class="sb-name">{{{this.link}}}</span></li>
+      {{/each}}
+    </ul>
+    {{#if issues.length}}
+      <div class="sb-card-issue">
+        <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+        <ul>
+          {{#each issues}}
+            <li>{{{this.spell}}} {{this.reason}}</li>
+          {{/each}}
+        </ul>
+      </div>
+    {{/if}}
+  </div>
+  <footer class="sb-card-foot">
+    <span class="prep-approval-status"></span>
+    <div class="prep-approval-buttons">
+      <button type="button" data-action="approvePrep"><i class="fas fa-check" aria-hidden="true"></i> {{localize 'ATLAS.Common.Approve'}}</button>
+      <button type="button" data-action="denyPrep"><i class="fas fa-times" aria-hidden="true"></i> {{localize 'ATLAS.Common.Deny'}}</button>
+    </div>
+  </footer>
+</div>

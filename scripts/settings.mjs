@@ -1,4 +1,4 @@
-import { MODULE, RULE_SETS, SETTINGS, UI_ELEMENTS } from './constants.mjs';
+import { CARRYOVER_MODES, ENFORCEMENT_MODES, MODULE, RULE_SETS, SETTINGS, UI_ELEMENTS } from './constants.mjs';
 import { DetailsCustomization } from './dialogs/_module.mjs';
 import { RuleSet, SpellManager } from './managers/_module.mjs';
 
@@ -42,6 +42,36 @@ export function registerSettings() {
     scope: 'world',
     config: true,
     type: new BooleanField({ initial: true }),
+    onChange: () => SpellManager.invalidateAllCaches()
+  });
+  register(SETTINGS.PREPARATION_ENFORCEMENT, {
+    name: 'SPELLBOOK.Settings.PreparationEnforcement.Name',
+    hint: 'SPELLBOOK.Settings.PreparationEnforcement.Hint',
+    scope: 'world',
+    config: true,
+    type: new StringField({
+      required: true,
+      blank: false,
+      choices: {
+        [ENFORCEMENT_MODES.OFF]: 'SPELLBOOK.Settings.PreparationEnforcement.Off',
+        [ENFORCEMENT_MODES.WARN]: 'SPELLBOOK.Settings.PreparationEnforcement.Warn',
+        [ENFORCEMENT_MODES.BLOCK]: 'SPELLBOOK.Settings.PreparationEnforcement.Block'
+      },
+      initial: ENFORCEMENT_MODES.WARN
+    }),
+    onChange: () => SpellManager.invalidateAllCaches()
+  });
+  register(SETTINGS.SWAP_CARRYOVER, {
+    name: 'SPELLBOOK.Settings.SwapCarryover.Name',
+    hint: 'SPELLBOOK.Settings.SwapCarryover.Hint',
+    scope: 'world',
+    config: true,
+    type: new StringField({
+      required: true,
+      blank: false,
+      choices: { [CARRYOVER_MODES.BANK]: 'SPELLBOOK.Settings.SwapCarryover.Bank', [CARRYOVER_MODES.EXPIRE]: 'SPELLBOOK.Settings.SwapCarryover.Expire' },
+      initial: CARRYOVER_MODES.BANK
+    }),
     onChange: () => SpellManager.invalidateAllCaches()
   });
   register(SETTINGS.CONSUME_SCROLLS_WHEN_LEARNING, {
@@ -99,6 +129,7 @@ export function registerSettings() {
   register(SETTINGS.SPELL_LIST_KINDS_MIGRATION_COMPLETE, { scope: 'world', config: false, type: new BooleanField({ initial: false }) });
   register(SETTINGS.MOON_IDENTIFIER_MIGRATION_COMPLETE, { scope: 'world', config: false, type: new BooleanField({ initial: false }) });
   register(SETTINGS.LIST_MAPPINGS_MIGRATION_COMPLETE, { scope: 'world', config: false, type: new BooleanField({ initial: false }) });
+  register(SETTINGS.PREP_ALLOWANCE_MIGRATION_COMPLETE, { scope: 'world', config: false, type: new BooleanField({ initial: false }) });
   register(SETTINGS.SPELL_BOOK_POSITION, { scope: 'client', config: false, type: new ObjectField({ nullable: true, initial: null }) });
   register(SETTINGS.SPELL_LIST_MANAGER_POSITION, { scope: 'client', config: false, type: new ObjectField({ nullable: true, initial: null }) });
   register(SETTINGS.INJECT_NOTES_INTO_DESCRIPTIONS, {

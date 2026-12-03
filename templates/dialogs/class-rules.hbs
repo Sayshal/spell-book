@@ -1,190 +1,249 @@
-<section class="class-rules-wrapper standard-form">
-  <div class="class-rules-content standard-form">
-    <fieldset>
-      <legend>{{localize "SPELLBOOK.Settings.GlobalSettings.Legend"}}</legend>
-      <div class="form-group">
-        <label for="rule-set-override">{{localize "SPELLBOOK.Settings.RuleSetOverride.Label"}}</label>
-        <div class="form-fields">
-          <select name="ruleSetOverride" id="rule-set-override">
-            {{#each ruleSetOptions}}
-              <option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>
-            {{/each}}
-          </select>
-        </div>
-        <p class="hint">{{localize "SPELLBOOK.Settings.RuleSetOverride.Hint"}}</p>
-      </div>
-      <div class="form-group">
-        <label for="notify-gm">{{localize "SPELLBOOK.Settings.NotifyGmOnSpellChanges.Label"}}</label>
-        <div class="form-fields">
-          <input type="checkbox" name="notifyGm" id="notify-gm" {{#if notifyGm}}checked{{/if}}>
-        </div>
-        <p class="hint">{{localize "SPELLBOOK.Settings.NotifyGmOnSpellChanges.Hint"}}</p>
-      </div>
-      <div class="form-group">
-        <label>{{localize "SPELLBOOK.Settings.DetailsCustomization.MenuName"}}</label>
-        <div class="form-fields">
-          <button type="button" data-action="openCustomization">
-            <i class="fas fa-palette" aria-hidden="true"></i>
-            {{localize "SPELLBOOK.Settings.DetailsCustomization.MenuLabel"}}
-          </button>
-        </div>
-      </div>
-    </fieldset>
-    {{#each classes as |cls|}}
-      <fieldset class="class-section{{#if cls.noScaleValue}} has-issues{{/if}}" data-class="{{cls.identifier}}">
-        <legend>
-          {{#if cls.img}}
-            <img src="{{cls.img}}" alt="{{cls.name}}" class="class-icon">
-          {{/if}}
-          {{cls.name}}
-        </legend>
-        <div class="form-group{{#if cls.noScaleValue}} disabled{{/if}}">
-          <label for="showCantrips-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ShowCantrips.Label"}}</label>
-          <div class="form-fields">
-            <input type="checkbox" id="showCantrips-{{cls.identifier}}" name="class.{{cls.identifier}}.showCantrips"
-              value="true" {{#if cls.rules.showCantrips}}checked{{/if}} {{#if cls.noScaleValue}}disabled{{/if}}>
-          </div>
-          {{#if cls.noScaleValue}}
-            <p class="hint warning">{{localize "SPELLBOOK.Settings.DisabledNoScaleValue"}}</p>
-          {{else}}
-            <p class="hint">{{localize "SPELLBOOK.Settings.ShowCantrips.Hint"}}</p>
-          {{/if}}
-        </div>
-        <div class="form-group">
-          <label
-            for="forceWizardMode-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ForceWizardMode.Label"}}</label>
-          <div class="form-fields">
-            <input type="checkbox" id="forceWizardMode-{{cls.identifier}}"
-              name="class.{{cls.identifier}}.forceWizardMode" value="true"
-              {{#if cls.rules.forceWizardMode}}checked{{/if}}>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.ForceWizardMode.Hint"}}</p>
-        </div>
-        <div class="form-group{{#unless cls.rules.showCantrips}} disabled{{/unless}}">
-          <label
-            for="cantripSwapping-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.CantripSwapping.Label"}}</label>
-          <div class="form-fields">
-            <select id="cantripSwapping-{{cls.identifier}}" name="class.{{cls.identifier}}.cantripSwapping">
-              {{#each cls.swapOptions}}
-                <option value="{{value}}" {{#if selected}}selected{{/if}}>{{localize label}}</option>
-              {{/each}}
-            </select>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.CantripSwapping.Hint"}}</p>
-        </div>
-        <div class="form-group">
-          <label for="spellSwapping-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellSwapping.Label"}}</label>
-          <div class="form-fields">
-            <select id="spellSwapping-{{cls.identifier}}" name="class.{{cls.identifier}}.spellSwapping">
-              {{#each cls.spellSwapOptions}}
-                <option value="{{value}}" {{#if selected}}selected{{/if}}>{{localize label}}</option>
-              {{/each}}
-            </select>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.SpellSwapping.Hint"}}</p>
-        </div>
-        <div class="form-group">
-          <label for="ritualCasting-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.RitualCasting.Label"}}</label>
-          <div class="form-fields">
-            <select id="ritualCasting-{{cls.identifier}}" name="class.{{cls.identifier}}.ritualCasting">
-              {{#each cls.ritualOptions}}
-                <option value="{{value}}" {{#if selected}}selected{{/if}}>{{localize label}}</option>
-              {{/each}}
-            </select>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.RitualCasting.Hint"}}</p>
-        </div>
-        <div class="form-group spell-list-group">
-          <label for="customSpellList-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellLists.Label"}}</label>
-          <div class="form-fields">
-            <multi-select id="customSpellList-{{cls.identifier}}" name="class.{{cls.identifier}}.customSpellList">
-              {{#each cls.spellListOptions}}
-                <option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>
-              {{/each}}
-            </multi-select>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.CustomSpellLists.Hint"}}</p>
-        </div>
-        <div class="form-group">
-          <label
-            for="customSubclassSpellList-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SubclassSpellLists.Label"}}</label>
-          <div class="form-fields">
-            <multi-select id="customSubclassSpellList-{{cls.identifier}}"
-              name="class.{{cls.identifier}}.customSubclassSpellList">
-              {{#each cls.subclassSpellListOptions}}
-                <option value="{{value}}" {{#if selected}}selected{{/if}}>{{label}}</option>
-              {{/each}}
-            </multi-select>
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.SubclassSpellLists.Hint"}}</p>
-        </div>
-        <div class="form-group">
-          <label
-            for="spellPrepBonus-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellPreparationBonus.Label"}}</label>
-          <div class="form-fields">
-            <input type="number" id="spellPrepBonus-{{cls.identifier}}"
-              name="class.{{cls.identifier}}.spellPreparationBonus" value="{{cls.rules.spellPreparationBonus}}"
-              min="-20" max="20">
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.SpellPreparationBonus.Hint"}}</p>
-        </div>
-        <div class="form-group{{#unless cls.rules.showCantrips}} disabled{{/unless}}">
-          <label for="cantripPrepBonus-{{cls.identifier}}">{{localize
-          "SPELLBOOK.Settings.CantripPreparationBonus.Label"}}</label>
-          <div class="form-fields">
-            <input type="number" id="cantripPrepBonus-{{cls.identifier}}"
-              name="class.{{cls.identifier}}.cantripPreparationBonus" value="{{cls.rules.cantripPreparationBonus}}"
-              min="-20" max="20">
-          </div>
-          <p class="hint">{{localize "SPELLBOOK.Settings.CantripPreparationBonus.Hint"}}</p>
-        </div>
-        {{#if cls.isWizard}}
-          <div class="form-group">
-            <label for="costMultiplier-{{cls.identifier}}">{{localize
-          "SPELLBOOK.Settings.SpellLearningCostMultiplier.Label"}}</label>
-            <div class="form-fields">
-              <input type="number" id="costMultiplier-{{cls.identifier}}"
-                name="class.{{cls.identifier}}.spellLearningCostMultiplier"
-                value="{{cls.rules.spellLearningCostMultiplier}}" min="0">
-            </div>
-            <p class="hint">{{localize "SPELLBOOK.Settings.SpellLearningCostMultiplier.Hint"}}</p>
-          </div>
-          <div class="form-group">
-            <label for="timeMultiplier-{{cls.identifier}}">{{localize
-          "SPELLBOOK.Settings.SpellLearningTimeMultiplier.Label"}}</label>
-            <div class="form-fields">
-              <input type="number" id="timeMultiplier-{{cls.identifier}}"
-                name="class.{{cls.identifier}}.spellLearningTimeMultiplier"
-                value="{{cls.rules.spellLearningTimeMultiplier}}" min="0" step="1">
-            </div>
-            <p class="hint">{{localize "SPELLBOOK.Settings.SpellLearningTimeMultiplier.Hint"}}</p>
-          </div>
-          <div class="form-group">
-            <label for="startingSpells-{{cls.identifier}}">{{localize
-          "SPELLBOOK.Settings.StartingSpells.Label"}}</label>
-            <div class="form-fields">
-              <input type="number" id="startingSpells-{{cls.identifier}}" name="class.{{cls.identifier}}.startingSpells"
-                value="{{cls.rules.startingSpells}}" min="0">
-            </div>
-            <p class="hint">{{localize "SPELLBOOK.Settings.StartingSpells.Hint"}}</p>
-          </div>
-          <div class="form-group">
-            <label for="spellsPerLevel-{{cls.identifier}}">{{localize
-          "SPELLBOOK.Settings.SpellsPerLevel.Label"}}</label>
-            <div class="form-fields">
-              <input type="number" id="spellsPerLevel-{{cls.identifier}}" name="class.{{cls.identifier}}.spellsPerLevel"
-                value="{{cls.rules.spellsPerLevel}}" min="0">
-            </div>
-            <p class="hint">{{localize "SPELLBOOK.Settings.SpellsPerLevel.Hint"}}</p>
-          </div>
-        {{/if}}
-      </fieldset>
+<div class="class-rules-wrapper">
+  <nav class="tabs class-tabs{{#if iconTabs}} icon-tabs{{/if}}" data-group="primary" aria-label="{{localize 'SPELLBOOK.Settings.ClassRules.ClassesNav'}}">
+    {{#each primaryTabs}}
+      <a class="item{{#if this.active}} active{{/if}}" data-action="tab" data-group="primary" data-tab="{{this.id}}"{{#if ../iconTabs}} data-tooltip="{{this.label}}" aria-label="{{this.label}}"{{/if}}>
+        {{#if this.img}}<img src="{{this.img}}" alt="">{{else}}<i class="{{this.icon}}" aria-hidden="true"></i>{{/if}}
+        <span>{{this.label}}</span>
+      </a>
     {{/each}}
-    {{#unless classes.length}}
-      <p class="empty-state">{{localize "SPELLBOOK.Settings.NoSpellcastingClasses"}}</p>
-    {{/unless}}
+  </nav>
+  <div class="class-rules-body">
+    <section class="tab rules-page{{#if characterActive}} active{{/if}}" data-group="primary" data-tab="character">
+      <nav class="tabs section-tabs" data-group="character">
+        {{#each characterSections}}
+          <a class="item{{#if this.active}} active{{/if}}" data-action="tab" data-group="character" data-tab="{{this.id}}"><i class="{{this.icon}}" aria-hidden="true"></i> {{localize this.label}}</a>
+        {{/each}}
+      </nav>
+      <div class="section-panes">
+        <div class="tab standard-form{{#if (eq characterSection 'rules')}} active{{/if}}" data-group="character" data-tab="rules">
+          <div class="form-group">
+            <label for="enforcement-override">{{localize "SPELLBOOK.Settings.PreparationEnforcement.Name"}}</label>
+            <div class="form-fields">
+              <select name="enforcementOverride" id="enforcement-override">{{selectOptions enforcementOptions selected=enforcementValue}}</select>
+            </div>
+            <p class="hint">{{localize "SPELLBOOK.Settings.PreparationEnforcement.Hint"}}</p>
+          </div>
+          <div class="form-group">
+            <label for="notify-gm">{{localize "SPELLBOOK.Settings.NotifyGmOnSpellChanges.Name"}}</label>
+            <div class="form-fields">
+              <select name="notifyGm" id="notify-gm">{{selectOptions broadcastOptions selected=broadcastValue}}</select>
+            </div>
+            <p class="hint">{{localize "SPELLBOOK.Settings.NotifyGmOnSpellChanges.Hint"}}</p>
+          </div>
+          <div class="form-group">
+            <label for="carryover-override">{{localize "SPELLBOOK.Settings.SwapCarryover.Name"}}</label>
+            <div class="form-fields">
+              <select name="carryoverOverride" id="carryover-override">{{selectOptions carryoverOptions selected=carryoverValue}}</select>
+            </div>
+            <p class="hint">{{localize "SPELLBOOK.Settings.SwapCarryover.Hint"}}</p>
+          </div>
+        </div>
+        <div class="tab standard-form{{#if (eq characterSection 'display')}} active{{/if}}" data-group="character" data-tab="display">
+          {{#each displayGroups}}
+            {{#unless @first}}<hr>{{/unless}}
+            <div class="display-group" data-section="{{this.section}}">
+              <div class="display-heading">
+                <h4>{{this.label}}</h4>
+                <label class="checkbox"><input type="checkbox" class="select-all"> {{localize "ATLAS.Common.SelectAll"}}</label>
+              </div>
+              {{#each this.items}}
+                <div class="form-group">
+                  <label for="cr-{{this.id}}">{{localize this.label}}</label>
+                  <div class="form-fields">
+                    <input type="checkbox" id="cr-{{this.id}}" name="{{this.name}}" {{#if this.checked}}checked{{/if}}>
+                  </div>
+                  {{#if this.description}}<p class="hint">{{localize this.description}}</p>{{/if}}
+                </div>
+              {{/each}}
+            </div>
+          {{/each}}
+        </div>
+      </div>
+    </section>
+
+    {{#each classes as |cls|}}
+      <section class="tab rules-page{{#if cls.active}} active{{/if}}" data-group="primary" data-tab="{{cls.identifier}}" data-class="{{cls.identifier}}">
+        <nav class="tabs section-tabs" data-group="{{cls.group}}">
+          {{#each cls.sections}}
+            <a class="item{{#if this.active}} active{{/if}}" data-action="tab" data-group="{{cls.group}}" data-tab="{{this.id}}"><i class="{{this.icon}}" aria-hidden="true"></i> {{localize this.label}}</a>
+          {{/each}}
+        </nav>
+        <div class="section-panes">
+          <div class="tab standard-form{{#if (eq cls.section 'lists')}} active{{/if}}" data-group="{{cls.group}}" data-tab="lists">
+            <div class="form-group stacked list-group spell-list-group">
+              <label for="customSpellList-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ClassRules.Lists.Class"}}</label>
+              <p class="hint">{{localize "SPELLBOOK.Settings.CustomSpellLists.Hint"}}</p>
+              <div class="form-fields">
+                <multi-select id="customSpellList-{{cls.identifier}}" name="class.{{cls.identifier}}.customSpellList">
+                  {{#each cls.spellListGroups}}
+                    <optgroup label="{{this.label}}">
+                      {{#each this.options}}<option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>{{/each}}
+                    </optgroup>
+                  {{/each}}
+                </multi-select>
+              </div>
+            </div>
+            <div class="form-group stacked list-group">
+              <label for="customSubclassSpellList-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ClassRules.Lists.Additional"}}</label>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SubclassSpellLists.Hint"}}</p>
+              <div class="form-fields">
+                <multi-select id="customSubclassSpellList-{{cls.identifier}}" name="class.{{cls.identifier}}.customSubclassSpellList">
+                  {{#each cls.subclassListGroups}}
+                    <optgroup label="{{this.label}}">
+                      {{#each this.options}}<option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>{{/each}}
+                    </optgroup>
+                  {{/each}}
+                </multi-select>
+              </div>
+            </div>
+            <hr>
+            <div class="form-group stacked">
+              <label>{{localize "SPELLBOOK.Settings.SchoolRestriction.Label"}}</label>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SchoolRestriction.Hint"}}</p>
+              <multi-checkbox class="school-picker" name="class.{{cls.identifier}}.schoolRestriction.schools">
+                {{#each cls.schoolOptions}}<option value="{{this.value}}" {{#if this.selected}}selected{{/if}}>{{this.label}}</option>{{/each}}
+              </multi-checkbox>
+            </div>
+            <div class="form-group">
+              <label for="offSchoolAt-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.OffSchoolAt.Label"}}</label>
+              <div class="form-fields">
+                <input type="text" id="offSchoolAt-{{cls.identifier}}" name="class.{{cls.identifier}}.schoolRestriction.offSchoolAt" value="{{cls.rules.offSchoolAt}}" placeholder="3, 8, 14, 20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.OffSchoolAt.Hint"}}</p>
+            </div>
+          </div>
+
+          <div class="tab standard-form{{#if (eq cls.section 'prep')}} active{{/if}}" data-group="{{cls.group}}" data-tab="prep">
+            <div class="form-group">
+              <label for="showCantrips-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ShowCantrips.Label"}}</label>
+              <div class="form-fields">
+                <input type="checkbox" id="showCantrips-{{cls.identifier}}" name="class.{{cls.identifier}}.showCantrips" value="true" data-toggles="cantrips"
+                  {{#if cls.rules.showCantrips}}checked{{/if}} {{#if cls.noScaleValue}}disabled{{/if}}>
+              </div>
+              {{#if cls.noScaleValue}}
+                <p class="hint warning">{{localize "SPELLBOOK.Settings.DisabledNoScaleValue"}}</p>
+              {{else}}
+                <p class="hint">{{localize "SPELLBOOK.Settings.ShowCantrips.Hint"}}</p>
+              {{/if}}
+            </div>
+            <div class="form-group" data-shown-by="cantrips">
+              <label for="cantripPrepBonus-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.CantripPreparationBonus.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="cantripPrepBonus-{{cls.identifier}}" name="class.{{cls.identifier}}.cantripPreparationBonus" value="{{cls.rules.cantripPreparationBonus}}" min="-20" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.CantripPreparationBonus.Hint"}} {{cls.cantripTotal}}</p>
+            </div>
+            <div class="form-group">
+              <label for="spellPrepBonus-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellPreparationBonus.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="spellPrepBonus-{{cls.identifier}}" name="class.{{cls.identifier}}.spellPreparationBonus" value="{{cls.rules.spellPreparationBonus}}" min="-20" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellPreparationBonus.Hint"}} {{cls.spellTotal}}</p>
+            </div>
+            <div class="form-group">
+              <label for="ritualCasting-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.RitualCasting.Label"}}</label>
+              <div class="form-fields">
+                <select id="ritualCasting-{{cls.identifier}}" name="class.{{cls.identifier}}.ritualCasting">{{selectOptions ../ritualOptions selected=cls.rules.ritualCasting localize=true}}</select>
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.RitualCasting.Hint"}}</p>
+            </div>
+          </div>
+
+          <div class="tab standard-form{{#if (eq cls.section 'swap')}} active{{/if}}" data-group="{{cls.group}}" data-tab="swap">
+            <div class="form-group" data-shown-by="cantrips">
+              <label for="cantripSwapping-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.CantripSwapping.Label"}}</label>
+              <div class="form-fields">
+                <select id="cantripSwapping-{{cls.identifier}}" name="class.{{cls.identifier}}.cantripSwapping" data-toggles="cantripSwap">{{selectOptions ../swapOptions selected=cls.rules.cantripSwapping localize=true}}</select>
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.CantripSwapping.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="cantrips cantripSwap">
+              <label for="cantripSwapCount-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.CantripSwapCount.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="cantripSwapCount-{{cls.identifier}}" name="class.{{cls.identifier}}.cantripSwapCount" value="{{cls.rules.cantripSwapCount}}" min="0" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.CantripSwapCount.Hint"}}</p>
+            </div>
+            <div class="form-group">
+              <label for="spellSwapping-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellSwapping.Label"}}</label>
+              <div class="form-fields">
+                <select id="spellSwapping-{{cls.identifier}}" name="class.{{cls.identifier}}.spellSwapping" data-toggles="spellSwap">{{selectOptions ../swapOptions selected=cls.rules.spellSwapping localize=true}}</select>
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellSwapping.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="spellSwap">
+              <label for="spellSwapCount-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellSwapCount.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="spellSwapCount-{{cls.identifier}}" name="class.{{cls.identifier}}.spellSwapCount" value="{{cls.rules.spellSwapCount}}" min="0" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellSwapCount.Hint"}}</p>
+            </div>
+            <div class="form-group">
+              <label for="extraSwap-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.Label"}}</label>
+              <div class="form-fields">
+                <select id="extraSwap-{{cls.identifier}}" name="class.{{cls.identifier}}.extraSpellSwap.mode" data-toggles="extra">{{selectOptions ../swapOptions selected=cls.rules.extraMode localize=true}}</select>
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="extra">
+              <label for="extraCount-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.Count"}}</label>
+              <div class="form-fields">
+                <input type="number" id="extraCount-{{cls.identifier}}" name="class.{{cls.identifier}}.extraSpellSwap.count" value="{{cls.rules.extraCount}}" min="0" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.CountHint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="extra">
+              <label for="extraMinLevel-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.MinLevel"}}</label>
+              <div class="form-fields">
+                <input type="number" id="extraMinLevel-{{cls.identifier}}" name="class.{{cls.identifier}}.extraSpellSwap.minLevel" value="{{cls.rules.extraMinLevel}}" min="0" max="20">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.ExtraSpellSwap.MinLevelHint"}}</p>
+            </div>
+          </div>
+
+          <div class="tab standard-form{{#if (eq cls.section 'book')}} active{{/if}}" data-group="{{cls.group}}" data-tab="book">
+            <div class="form-group">
+              <label for="forceWizardMode-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.ForceWizardMode.Label"}}</label>
+              <div class="form-fields">
+                <input type="checkbox" id="forceWizardMode-{{cls.identifier}}" name="class.{{cls.identifier}}.forceWizardMode" value="true" data-toggles="book"
+                  {{#if cls.usesSpellbook}}checked{{/if}} {{#if cls.isNaturalWizard}}disabled{{/if}}>
+              </div>
+              <p class="hint">{{localize (ifThen cls.isNaturalWizard "SPELLBOOK.Settings.ForceWizardMode.NaturalHint" "SPELLBOOK.Settings.ForceWizardMode.Hint")}}</p>
+            </div>
+            <div class="form-group" data-shown-by="book">
+              <label for="startingSpells-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.StartingSpells.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="startingSpells-{{cls.identifier}}" name="class.{{cls.identifier}}.startingSpells" value="{{cls.rules.startingSpells}}" min="0">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.StartingSpells.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="book">
+              <label for="spellsPerLevel-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellsPerLevel.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="spellsPerLevel-{{cls.identifier}}" name="class.{{cls.identifier}}.spellsPerLevel" value="{{cls.rules.spellsPerLevel}}" min="0">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellsPerLevel.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="book">
+              <label for="costMultiplier-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellLearningCostMultiplier.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="costMultiplier-{{cls.identifier}}" name="class.{{cls.identifier}}.spellLearningCostMultiplier" value="{{cls.rules.spellLearningCostMultiplier}}" min="0">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellLearningCostMultiplier.Hint"}}</p>
+            </div>
+            <div class="form-group" data-shown-by="book">
+              <label for="timeMultiplier-{{cls.identifier}}">{{localize "SPELLBOOK.Settings.SpellLearningTimeMultiplier.Label"}}</label>
+              <div class="form-fields">
+                <input type="number" id="timeMultiplier-{{cls.identifier}}" name="class.{{cls.identifier}}.spellLearningTimeMultiplier" value="{{cls.rules.spellLearningTimeMultiplier}}" min="0" step="1">
+              </div>
+              <p class="hint">{{localize "SPELLBOOK.Settings.SpellLearningTimeMultiplier.Hint"}}</p>
+            </div>
+          </div>
+        </div>
+      </section>
+    {{/each}}
   </div>
-  <footer class="form-footer flexrow">
-    <button type="submit" class="btn"><i class="fas fa-save"></i> {{localize "ATLAS.Common.Save"}}</button>
+  <footer class="form-footer">
+    <button type="submit"><i class="fas fa-save" aria-hidden="true"></i> {{localize "ATLAS.Common.Save"}}</button>
   </footer>
-</section>
+</div>

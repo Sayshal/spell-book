@@ -204,3 +204,41 @@ export async function migrateListMappings() {
   ATLAS.log(3, `Rebuilt ${Object.keys(mappings).length} spell list mapping(s)`);
   await game.settings.set(MODULE.ID, SETTINGS.LIST_MAPPINGS_MIGRATION_COMPLETE, true);
 }
+
+/** @type {string[]} Swap tracking flags the referee's allowance replaced, plus the retired per-actor rule set override */
+const STALE_SWAP_FLAGS = ['cantripSwapTracking', 'swapTracking', 'longRestCompleted', 'previousLevel', 'previousCantripMax', 'ruleSetOverride'];
+
+/**
+ * Seed each class's swap allowance from its prepared spells and remove the old swap tracking flags.
+ * Covers world actors and unlinked scene tokens.
+ * @returns {Promise<void>}
+ */
+export async function migratePrepAllowance() {
+  if (!ATLAS.isPrimaryGM || game.settings.get(MODULE.ID, SETTINGS.PREP_ALLOWANCE_MIGRATION_COMPLETE)) return;
+  const tokenActors = game.scenes.contents.flatMap((scene) => scene.tokens.filter((token) => !token.actorLink && token.actor).map((token) => token.actor));
+  let migrated = 0;
+  try {
+    for (const actor of [...game.actors, ...tokenActors]) {
+      const flags = actor.flags?.[MODULE.ID];
+      if (!flags) continue;
+      const update = {};
+      for (const key of STALE_SWAP_FLAGS) if (key in flags) update[`flags.${MODULE.ID}.-=${key}`] = null;
+      const prepared = flags[FLAGS.PREPARED_SPELLS_BY_CLASS];
+      if (prepared && !Array.isArray(prepared)) {
+        for (const [classId, keys] of Object.entries(prepared)) {
+          if (flags[FLAGS.PREP_ALLOWANCE]?.[classId] || !Array.isArray(keys)) continue;
+          const level = actor.classes?.[classId]?.system?.levels ?? actor.spellcastingClasses?.[classId]?.system?.levels ?? 0;
+          update[`flags.${MODULE.ID}.${FLAGS.PREP_ALLOWANCE}.${classId}`] = { baseline: [...keys], spell: {}, cantrip: {}, spent: { spell: 0, cantrip: 0 }, seen: { level } };
+        }
+      }
+      if (foundry.utils.isEmpty(update)) continue;
+      await (actor.isToken ? actor.token.delta : actor).update(update);
+      migrated++;
+    }
+  } catch (error) {
+    ATLAS.log(1, 'Swap allowance migration incomplete, will retry on next load', error);
+    return;
+  }
+  if (migrated > 0) ATLAS.log(3, `Seeded swap allowances on ${migrated} actor(s)`);
+  await game.settings.set(MODULE.ID, SETTINGS.PREP_ALLOWANCE_MIGRATION_COMPLETE, true);
+}
