@@ -23,7 +23,6 @@ export const ASSETS = { MODULE_ICON: 'modules/spell-book/assets/icon_colored.png
 
 /** @enum {string} Actor/journal flag keys */
 export const FLAGS = {
-  CANTRIP_SWAP_TRACKING: 'cantripSwapTracking',
   CLASS_IDENTIFIER: 'classIdentifier',
   CLASS_RULES: 'classRules',
   COLLAPSED_FOLDERS: 'collapsedFolders',
@@ -36,17 +35,15 @@ export const FLAGS = {
   MESSAGE_TYPE: 'messageType',
   NOTIFY_GM: 'notifyGm',
   ORIGINAL_UUID: 'originalUuid',
-  LONG_REST_COMPLETED: 'longRestCompleted',
   PARTY_COLLAPSED_LEVELS: 'partyCollapsedLevels',
   PARTY_MODE_ENABLED: 'partyModeEnabled',
   PENDING_SPELL_COPY: 'pendingSpellCopy',
+  PREP_ALLOWANCE: 'prepAllowance',
+  PREPARATION_ENFORCEMENT: 'preparationEnforcement',
   PREPARED_SPELLS_BY_CLASS: 'preparedSpellsByClass',
-  PREVIOUS_CANTRIP_MAX: 'previousCantripMax',
-  PREVIOUS_LEVEL: 'previousLevel',
-  RULE_SET_OVERRIDE: 'ruleSetOverride',
   SPELL_LOADOUTS: 'spellLoadouts',
   SPELLCASTING_NOTIFIED: 'spellcastingNotified',
-  SWAP_TRACKING: 'swapTracking',
+  SWAP_CARRYOVER: 'swapCarryover',
   WIZARD_COPIED_SPELLS: 'wizardCopiedSpells',
   WIZARD_RITUAL_CASTING: 'wizardRitualCasting',
   USER_SPELL_DATA: 'userSpellData'
@@ -65,6 +62,9 @@ export const SETTINGS = {
   DEDUCT_SPELL_LEARNING_COST: 'deductSpellLearningCost',
   DISABLE_LONG_REST_SWAP_PROMPT: 'disableLongRestSwapPrompt',
   NOTIFY_GM_ON_SPELL_CHANGES: 'notifyGmOnSpellChanges',
+  PREPARATION_ENFORCEMENT: 'preparationEnforcement',
+  PREP_ALLOWANCE_MIGRATION_COMPLETE: 'prepAllowanceMigrationComplete',
+  SWAP_CARRYOVER: 'swapCarryover',
   GM_APPROVE_SPELL_COPY: 'gmApproveSpellCopy',
   GM_UI_CASTING_TIME: 'gmUICastingTime',
   GM_UI_COMPARE: 'gmUICompare',
@@ -208,7 +208,7 @@ export const SPELL_MODE = { ALWAYS: 'always', AT_WILL: 'atwill', GRANTED: 'grant
 export const RITUAL_CASTING_MODES = { NONE: 'none', PREPARED: 'prepared', ALWAYS: 'always' };
 
 /** @enum {string} Spellcasting rule sets */
-export const RULE_SETS = { GLOBAL: 'global', LEGACY: 'legacy', MODERN: 'modern' };
+export const RULE_SETS = { LEGACY: 'legacy', MODERN: 'modern' };
 
 /**
  * Folder names the module maintains in the custom spell list pack.
@@ -220,13 +220,22 @@ export const FOLDER_TYPES = { ACTOR_SPELLBOOK: 'actorSpellbook', CUSTOM: 'custom
 export const LIST_KINDS = { CUSTOM: 'custom', DUPLICATE: 'duplicate', GRANTED: 'granted', MERGED: 'merged' };
 
 /** @enum {string} Spell/cantrip swap timing */
-export const SWAP_MODES = { NONE: 'none', LEVEL_UP: 'levelUp', LONG_REST: 'longRest' };
+export const SWAP_MODES = { NONE: 'none', LEVEL_UP: 'levelUp', LONG_REST: 'longRest', SHORT_REST: 'shortRest', ASI: 'asi' };
 
-/**
- * Sub-keys under the swap-tracking flag.
- * @enum {string}
- */
-export const SWAP_PERIODS = { LEVEL_UP: 'levelUp', LONG_REST: 'longRest' };
+/** @enum {string} How strictly the referee treats preparation rule violations */
+export const ENFORCEMENT_MODES = { OFF: 'off', WARN: 'warn', BLOCK: 'block' };
+
+/** @enum {string} Whether unspent level-up swaps carry over or end at the next long rest */
+export const CARRYOVER_MODES = { BANK: 'bank', EXPIRE: 'expire' };
+
+/** @enum {string} Referee violation codes */
+export const VIOLATIONS = {
+  OVER_CAP: 'OVER_CAP',
+  NO_SWAP: 'NO_SWAP',
+  OFF_SCHOOL: 'OFF_SCHOOL',
+  FIXED: 'FIXED',
+  OVER_FREE_COPIES: 'OVER_FREE_COPIES'
+};
 
 /** @enum {string} Spellcasting class identifiers */
 export const CLASS_IDENTIFIERS = {
@@ -245,7 +254,13 @@ export const CLASS_IDENTIFIERS = {
 export const WIZARD_DEFAULTS = { RITUAL_CASTING: true, SPELL_LEARNING_COST_MULTIPLIER: 50, SPELL_LEARNING_TIME_MULTIPLIER: 120, SPELLS_PER_LEVEL: 2, STARTING_SPELLS: 6 };
 
 /** @enum {string} Chat message kinds this module stamps on its own messages */
-export const MESSAGE_TYPES = { COPY_APPROVAL: 'copy-approval', SCROLL_PURCHASE: 'scroll-purchase', SPELLCASTING_NOTICE: 'spellcasting-notice', UPDATE_REPORT: 'update-report' };
+export const MESSAGE_TYPES = {
+  COPY_APPROVAL: 'copy-approval',
+  PREP_APPROVAL: 'prep-approval',
+  SCROLL_PURCHASE: 'scroll-purchase',
+  SPELLCASTING_NOTICE: 'spellcasting-notice',
+  UPDATE_REPORT: 'update-report'
+};
 
 /** @enum {string} dnd5e spell list `system.type` values this module registers */
 export const SPELL_LIST_TYPES = { ACTOR_SPELLBOOK: 'actor-spellbook' };
@@ -262,15 +277,19 @@ export const TAB_IDS = { GRANTED: 'granted-spells' };
 /** @enum {string} Per-class rule names stored under the CLASS_RULES flag */
 export const CLASS_RULE_NAMES = {
   CANTRIP_PREPARATION_BONUS: 'cantripPreparationBonus',
+  CANTRIP_SWAP_COUNT: 'cantripSwapCount',
   CANTRIP_SWAPPING: 'cantripSwapping',
   CUSTOM_SPELL_LIST: 'customSpellList',
   CUSTOM_SUBCLASS_SPELL_LIST: 'customSubclassSpellList',
+  EXTRA_SPELL_SWAP: 'extraSpellSwap',
   FORCE_WIZARD_MODE: 'forceWizardMode',
   RITUAL_CASTING: 'ritualCasting',
+  SCHOOL_RESTRICTION: 'schoolRestriction',
   SHOW_CANTRIPS: 'showCantrips',
   SPELL_LEARNING_COST_MULTIPLIER: 'spellLearningCostMultiplier',
   SPELL_LEARNING_TIME_MULTIPLIER: 'spellLearningTimeMultiplier',
   SPELL_PREPARATION_BONUS: 'spellPreparationBonus',
+  SPELL_SWAP_COUNT: 'spellSwapCount',
   SPELL_SWAPPING: 'spellSwapping',
   SPELLS_PER_LEVEL: 'spellsPerLevel',
   STARTING_SPELLS: 'startingSpells'
@@ -289,6 +308,7 @@ export const SEARCH_DEBOUNCE_DELAY = 800;
 export const TEMPLATES = {
   COMPONENTS: {
     CANTRIP_NOTIFICATION: `${MODULE.TEMPLATES_PATH}/components/cantrip-notification.hbs`,
+    CARD_HEADER: `${MODULE.TEMPLATES_PATH}/components/card-header.hbs`,
     DETACH_BUTTON: `${MODULE.TEMPLATES_PATH}/components/detach-button.hbs`,
     SPELLCASTING_NOTICE: `${MODULE.TEMPLATES_PATH}/components/spellcasting-notice.hbs`,
     EMPTY: `${MODULE.TEMPLATES_PATH}/components/empty-state.hbs`,
@@ -311,6 +331,7 @@ export const TEMPLATES = {
       TAB_LEARN: `${MODULE.TEMPLATES_PATH}/apps/player/tab-learn.hbs`,
       TAB_GRANTED: `${MODULE.TEMPLATES_PATH}/apps/player/tab-granted.hbs`
     },
+    LEVEL_UP_ASSIST: `${MODULE.TEMPLATES_PATH}/apps/level-up-assist.hbs`,
     SPELL_LIST_MANAGER: {
       HEADER: `${MODULE.TEMPLATES_PATH}/apps/spell-list-manager/header.hbs`,
       FOOTER: `${MODULE.TEMPLATES_PATH}/apps/spell-list-manager/footer.hbs`,
@@ -330,6 +351,7 @@ export const TEMPLATES = {
     LONG_REST_SWAP: `${MODULE.TEMPLATES_PATH}/dialogs/long-rest-swap.hbs`,
     MANAGER_DOCUMENTATION: `${MODULE.TEMPLATES_PATH}/dialogs/spell-list-manager-documentation.hbs`,
     MERGE_SPELL_LISTS: `${MODULE.TEMPLATES_PATH}/dialogs/merge-spell-lists.hbs`,
+    PREP_APPROVAL: `${MODULE.TEMPLATES_PATH}/dialogs/prep-approval.hbs`,
     RENAME_SPELL_LIST: `${MODULE.TEMPLATES_PATH}/dialogs/rename-spell-list.hbs`,
     SPELL_COMPARISON: `${MODULE.TEMPLATES_PATH}/dialogs/spell-comparison.hbs`,
     SPELL_LIST_CHANGE_CONFIRMATION: `${MODULE.TEMPLATES_PATH}/dialogs/spell-list-change-confirmation.hbs`,

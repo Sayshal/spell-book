@@ -1,13 +1,25 @@
-import { CLASS_IDENTIFIERS, FLAGS, MODULE, RITUAL_CASTING_MODES, RULE_SETS, SETTINGS, SPELL_MODE, SWAP_MODES, TEMPLATES, WIZARD_DEFAULTS } from '../constants.mjs';
+import { CLASS_IDENTIFIERS, CLASS_RULE_NAMES, FLAGS, MODULE, RITUAL_CASTING_MODES, RULE_SETS, SETTINGS, SPELL_MODE, SWAP_MODES, TEMPLATES, WIZARD_DEFAULTS } from '../constants.mjs';
 import { parseClassSpellKey } from '../data/class-spell-key.mjs';
 import { getClassSpellList } from '../data/spell-list-resolver.mjs';
 import { syncGrantedSpellList } from '../data/custom-lists.mjs';
 import { getDefaultClassLists } from '../data/spell-list-registry.mjs';
 import { invalidateActorCaches } from '../utils/invalidation.mjs';
 import { ClassManager } from './class-manager.mjs';
+import { SpellDataManager } from './spell-data-manager.mjs';
+import { SpellManager } from './spell-manager.mjs';
+import { WizardBook } from './wizard-book.mjs';
 
 /** @type {string[]} Class rule keys that hold spell list UUIDs */
 const LIST_RULE_KEYS = ['customSpellList', 'customSubclassSpellList'];
+
+/** @type {Object<string, {schools: string[], offSchoolAt: number[]}>} 2014 subclass casters limited to two schools */
+const SUBCLASS_SCHOOL_RULES = {
+  'eldritch-knight': { schools: ['abj', 'evo'], offSchoolAt: [3, 8, 14, 20] },
+  'arcane-trickster': { schools: ['enc', 'ill'], offSchoolAt: [3, 8, 14, 20] }
+};
+
+/** @type {Object<string, string[]>} Spell identifiers a subclass can never drop */
+const SUBCLASS_FIXED_SPELLS = { 'arcane-trickster': ['mage-hand'] };
 
 const { renderTemplate } = foundry.applications.handlebars;
 
@@ -21,12 +33,29 @@ export class RuleSet {
   static #classRules = new WeakMap();
 
   /**
+   * Resolved spell list membership per actor and class.
+   * @type {WeakMap<object, Map<string, {listUuids: Set<string>, bookUuids: Set<string>|null}>>}
+   * @private
+   */
+  static #policyLists = new WeakMap();
+
+  /**
    * Drop cached class rules for one actor.
    * @param {object} actor - The actor document
    * @returns {void}
    */
   static invalidateCache(actor) {
     this.#classRules.delete(actor);
+    this.#policyLists.delete(actor);
+  }
+
+  /**
+   * Drop cached policy list membership for an actor.
+   * @param {object} actor - The actor document
+   * @returns {void}
+   */
+  static invalidatePolicyLists(actor) {
+    this.#policyLists.delete(actor);
   }
 
   /**
@@ -35,19 +64,27 @@ export class RuleSet {
    */
   static invalidateAllCaches() {
     this.#classRules = new WeakMap();
+    this.#policyLists = new WeakMap();
     ATLAS.log(3, 'RuleSet caches cleared');
   }
 
   /**
-   * Get the effective rule set for an actor.
-   * @param {object} actor - The actor to check
-   * @returns {string} The effective rule set ('legacy' or 'modern')
+   * Get the world rule set that new class rules start from.
+   * @returns {string} The rule set ('legacy' or 'modern')
    */
-  static getEffectiveRuleSet(actor) {
-    const override = actor.getFlag(MODULE.ID, FLAGS.RULE_SET_OVERRIDE);
-    if (override) return override;
-    const effectiveRuleSet = game.settings.get(MODULE.ID, SETTINGS.SPELLCASTING_RULE_SET) || RULE_SETS.LEGACY;
-    return effectiveRuleSet;
+  static getEffectiveRuleSet() {
+    return game.settings.get(MODULE.ID, SETTINGS.SPELLCASTING_RULE_SET) || RULE_SETS.LEGACY;
+  }
+
+  /**
+   * Default class rules for a rule set.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {string} ruleSet - 'legacy' or 'modern'
+   * @returns {object} Default rules for the class
+   */
+  static getClassDefaults(actor, classIdentifier, ruleSet) {
+    return RuleSet.#getClassDefaults(classIdentifier, ruleSet, RuleSet.#subclassOf(actor, classIdentifier));
   }
 
   /**
@@ -72,19 +109,9 @@ export class RuleSet {
     if (!this.#classRules.has(actor)) this.#classRules.set(actor, new Map());
     const actorCache = this.#classRules.get(actor);
     if (actorCache.has(classIdentifier)) return actorCache.get(classIdentifier);
-    const classRules = actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES) || {};
-    const existingRules = classRules[classIdentifier];
-    let rules;
-    if (existingRules) {
-      const classExists = actor.spellcastingClasses?.[classIdentifier] !== undefined;
-      if (!classExists) {
-        const ruleSet = RuleSet.getEffectiveRuleSet(actor);
-        rules = RuleSet.#getClassDefaults(classIdentifier, ruleSet);
-      } else rules = existingRules;
-    } else {
-      const ruleSet = RuleSet.getEffectiveRuleSet(actor);
-      rules = RuleSet.#getClassDefaults(classIdentifier, ruleSet);
-    }
+    const stored = actor.spellcastingClasses?.[classIdentifier] ? actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES)?.[classIdentifier] : null;
+    // ponytail: stored rules win; keys added after they were saved fall back to the class defaults
+    const rules = { ...RuleSet.#getClassDefaults(classIdentifier, RuleSet.getEffectiveRuleSet(), RuleSet.#subclassOf(actor, classIdentifier)), ...stored };
     actorCache.set(classIdentifier, rules);
     return rules;
   }
@@ -100,7 +127,7 @@ export class RuleSet {
     ATLAS.log(3, `Updating class rules`, { actorName: actor.name, actorId: actor.id, classIdentifier, newRules });
     if (!actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES)?.[classIdentifier]) await RuleSet.initializeNewClasses(actor);
     const classRules = foundry.utils.deepClone(actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES) || {});
-    const currentRules = classRules[classIdentifier] ?? RuleSet.#getClassDefaults(classIdentifier, RuleSet.getEffectiveRuleSet(actor));
+    const currentRules = classRules[classIdentifier] ?? RuleSet.#getClassDefaults(classIdentifier, RuleSet.getEffectiveRuleSet(), RuleSet.#subclassOf(actor, classIdentifier));
     const nextRules = { ...currentRules, ...newRules };
     const sameList = (a = [], b = []) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
     const listChanged = LIST_RULE_KEYS.some((key) => newRules[key] !== undefined && !sameList(currentRules[key], newRules[key]));
@@ -137,7 +164,7 @@ export class RuleSet {
   static async initializeNewClasses(actor, { defaultsOnly = false } = {}) {
     const spellcastingClasses = ClassManager.detectSpellcastingClasses(actor);
     const existingRules = foundry.utils.deepClone(actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES) || {});
-    const ruleSet = RuleSet.getEffectiveRuleSet(actor);
+    const ruleSet = RuleSet.getEffectiveRuleSet();
     let changed = false;
     const firstAssigned = [];
     for (const classId of Object.keys(spellcastingClasses)) {
@@ -147,7 +174,7 @@ export class RuleSet {
       let rules = existingRules[classId];
       if (!rules) {
         if (defaultsOnly && !classLists.length && !subclassLists.length) continue;
-        rules = existingRules[classId] = RuleSet.#getClassDefaults(classId, ruleSet);
+        rules = existingRules[classId] = RuleSet.#getClassDefaults(classId, ruleSet, subclassId);
         rules.customSpellList = classLists;
         if (classLists.length) firstAssigned.push(classId);
         changed = true;
@@ -166,16 +193,113 @@ export class RuleSet {
   }
 
   /**
+   * Get the subclass identifier of an actor's class, if any.
+   * @private
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {string|undefined} The subclass identifier
+   */
+  static #subclassOf(actor, classIdentifier) {
+    return actor.classes?.[classIdentifier]?.subclass?.identifier;
+  }
+
+  /**
+   * Prepared spell cap for a class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {number} The cap, 0 when the class has none
+   */
+  static getSpellCap(actor, classIdentifier) {
+    const spellcastingData = actor.spellcastingClasses?.[classIdentifier];
+    const prepared = spellcastingData?.preparation?.max ?? spellcastingData?.spellcasting?.preparation?.max ?? actor.system.attributes?.preparation?.max ?? 0;
+    const baseMax = prepared || SpellManager.getScaleValue(actor, classIdentifier, 'spells-known');
+    const bonus = RuleSet.getClassRule(actor, classIdentifier, CLASS_RULE_NAMES.SPELL_PREPARATION_BONUS, 0);
+    return Math.max(0, baseMax + bonus);
+  }
+
+  /**
+   * Class levels at which a class grants an Ability Score Improvement.
+   * @param {object} classItem - The class item
+   * @returns {number[]} Sorted levels
+   */
+  static getAsiLevels(classItem) {
+    const advancements = classItem?.advancement?.byType?.AbilityScoreImprovement ?? [];
+    const levels = advancements.flatMap((adv) => adv.levels ?? [adv.level]).filter(Number.isFinite);
+    return [...new Set(levels)].sort((a, b) => a - b);
+  }
+
+  /**
+   * Compile class rules and system data into the referee's policy for one class.
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @returns {Promise<object|null>} Frozen policy, or null when the actor has no such spellcasting class:
+   *   `{classId, level, capSpells, capCantrips, maxLevel, listUuids, bookUuids, triggers: {spell, cantrip}, school, fixed, isWizard, asiLevels}`
+   */
+  static async getPolicy(actor, classIdentifier) {
+    const classItem = actor.spellcastingClasses?.[classIdentifier];
+    if (!classItem) return null;
+    const rules = RuleSet.getClassRules(actor, classIdentifier);
+    const level = classItem.system?.levels ?? 0;
+    const triggers = { spell: [], cantrip: [] };
+    if (rules.spellSwapping && rules.spellSwapping !== SWAP_MODES.NONE) triggers.spell.push({ mode: rules.spellSwapping, count: rules.spellSwapCount, minLevel: 0 });
+    const extra = rules.extraSpellSwap;
+    if (extra?.mode && extra.mode !== SWAP_MODES.NONE) triggers.spell.push({ mode: extra.mode, count: extra.count ?? 0, minLevel: extra.minLevel ?? 0 });
+    if (rules.cantripSwapping && rules.cantripSwapping !== SWAP_MODES.NONE) triggers.cantrip.push({ mode: rules.cantripSwapping, count: rules.cantripSwapCount, minLevel: 0 });
+    const schoolRule = rules.schoolRestriction;
+    const school = schoolRule?.schools?.length ? { schools: [...schoolRule.schools], offSchoolAllowed: (schoolRule.offSchoolAt ?? []).filter((at) => at <= level).length } : null;
+    const isWizard = ClassManager.getWizardEnabledClasses(actor).some((w) => w.identifier === classIdentifier);
+    const lists = await RuleSet.#getPolicyLists(actor, classIdentifier, isWizard);
+    return Object.freeze({
+      classId: classIdentifier,
+      level,
+      capSpells: RuleSet.getSpellCap(actor, classIdentifier),
+      capCantrips: SpellManager.getMaxCantrips(actor, classIdentifier),
+      maxLevel: SpellDataManager._calculateMaxSpellLevel(actor, classIdentifier),
+      listUuids: lists.listUuids,
+      bookUuids: lists.bookUuids,
+      triggers,
+      school,
+      fixed: new Set(SUBCLASS_FIXED_SPELLS[RuleSet.#subclassOf(actor, classIdentifier)] ?? []),
+      isWizard,
+      asiLevels: RuleSet.getAsiLevels(classItem)
+    });
+  }
+
+  /**
+   * Resolve and cache the list and spellbook membership for a policy.
+   * @private
+   * @param {object} actor - The actor document
+   * @param {string} classIdentifier - The class identifier
+   * @param {boolean} isWizard - Whether the class prepares from a spellbook
+   * @returns {Promise<{listUuids: Set<string>, bookUuids: Set<string>|null}>} List membership
+   */
+  static async #getPolicyLists(actor, classIdentifier, isWizard) {
+    const cached = this.#policyLists.get(actor)?.get(classIdentifier);
+    if (cached) return cached;
+    const listUuids = await getClassSpellList(classIdentifier, actor);
+    const bookUuids = isWizard ? new Set(await WizardBook.getWizardSpellbook(actor, classIdentifier)) : null;
+    const lists = { listUuids, bookUuids };
+    if (!this.#policyLists.has(actor)) this.#policyLists.set(actor, new Map());
+    this.#policyLists.get(actor).set(classIdentifier, lists);
+    return lists;
+  }
+
+  /**
    * Get default rules for a class based on rule set.
    * @private
    * @param {string} classIdentifier - The class identifier
    * @param {string} ruleSet - The rule set to use ('legacy' or 'modern')
+   * @param {string} [subclassIdentifier] - The class's subclass identifier, for subclass casters
    * @returns {object} Default rules for the class
    */
-  static #getClassDefaults(classIdentifier, ruleSet) {
+  static #getClassDefaults(classIdentifier, ruleSet, subclassIdentifier) {
     const defaults = {
       cantripSwapping: SWAP_MODES.NONE,
       spellSwapping: SWAP_MODES.NONE,
+      spellSwapCount: 0,
+      cantripSwapCount: 1,
+      extraSpellSwap: null,
+      schoolRestriction: null,
       ritualCasting: RITUAL_CASTING_MODES.NONE,
       showCantrips: true,
       customSpellList: [],
@@ -186,7 +310,7 @@ export class RuleSet {
       spellLearningCostMultiplier: WIZARD_DEFAULTS.SPELL_LEARNING_COST_MULTIPLIER,
       spellLearningTimeMultiplier: WIZARD_DEFAULTS.SPELL_LEARNING_TIME_MULTIPLIER
     };
-    if (ruleSet === RULE_SETS.LEGACY) RuleSet.#applyLegacyDefaults(classIdentifier, defaults);
+    if (ruleSet === RULE_SETS.LEGACY) RuleSet.#applyLegacyDefaults(classIdentifier, defaults, subclassIdentifier);
     else if (ruleSet === RULE_SETS.MODERN) RuleSet.#applyModernDefaults(classIdentifier, defaults);
     return defaults;
   }
@@ -196,9 +320,10 @@ export class RuleSet {
    * @private
    * @param {string} classIdentifier - The class identifier
    * @param {object} defaults - The defaults object to modify
+   * @param {string} [subclassIdentifier] - The class's subclass identifier
    * @returns {void}
    */
-  static #applyLegacyDefaults(classIdentifier, defaults) {
+  static #applyLegacyDefaults(classIdentifier, defaults, subclassIdentifier) {
     defaults.cantripSwapping = SWAP_MODES.NONE;
     defaults.ritualCasting = RITUAL_CASTING_MODES.NONE;
     switch (classIdentifier) {
@@ -219,12 +344,14 @@ export class RuleSet {
         break;
       case CLASS_IDENTIFIERS.RANGER:
         defaults.spellSwapping = SWAP_MODES.LEVEL_UP;
+        defaults.spellSwapCount = 1;
         defaults.showCantrips = false;
         break;
       case CLASS_IDENTIFIERS.BARD:
       case CLASS_IDENTIFIERS.SORCERER:
       case CLASS_IDENTIFIERS.WARLOCK:
         defaults.spellSwapping = SWAP_MODES.LEVEL_UP;
+        defaults.spellSwapCount = 1;
         defaults.showCantrips = true;
         if (classIdentifier === CLASS_IDENTIFIERS.BARD) defaults.ritualCasting = RITUAL_CASTING_MODES.PREPARED;
         break;
@@ -234,9 +361,12 @@ export class RuleSet {
         break;
       default:
         defaults.spellSwapping = SWAP_MODES.LEVEL_UP;
+        defaults.spellSwapCount = 1;
         defaults.showCantrips = true;
         break;
     }
+    const schoolRule = SUBCLASS_SCHOOL_RULES[subclassIdentifier];
+    if (schoolRule) defaults.schoolRestriction = foundry.utils.deepClone(schoolRule);
   }
 
   /**
@@ -253,6 +383,7 @@ export class RuleSet {
       case CLASS_IDENTIFIERS.WIZARD:
         defaults.cantripSwapping = SWAP_MODES.LONG_REST;
         defaults.spellSwapping = SWAP_MODES.LONG_REST;
+        defaults.extraSpellSwap = { mode: SWAP_MODES.SHORT_REST, count: 1, minLevel: 5 };
         defaults.ritualCasting = RITUAL_CASTING_MODES.ALWAYS;
         defaults.showCantrips = true;
         break;
@@ -262,27 +393,20 @@ export class RuleSet {
         defaults.showCantrips = true;
         break;
       case CLASS_IDENTIFIERS.PALADIN:
-        defaults.cantripSwapping = SWAP_MODES.NONE;
-        defaults.spellSwapping = SWAP_MODES.LONG_REST;
-        defaults.showCantrips = false;
-        break;
       case CLASS_IDENTIFIERS.RANGER:
         defaults.cantripSwapping = SWAP_MODES.NONE;
         defaults.spellSwapping = SWAP_MODES.LONG_REST;
+        defaults.spellSwapCount = 1;
         defaults.showCantrips = false;
         break;
-      case CLASS_IDENTIFIERS.BARD:
-      case CLASS_IDENTIFIERS.SORCERER:
-      case CLASS_IDENTIFIERS.WARLOCK:
-        defaults.spellSwapping = SWAP_MODES.LEVEL_UP;
-        defaults.showCantrips = true;
-        break;
       case CLASS_IDENTIFIERS.ARTIFICER:
+        defaults.cantripSwapping = SWAP_MODES.LONG_REST;
         defaults.spellSwapping = SWAP_MODES.LONG_REST;
         defaults.showCantrips = true;
         break;
       default:
         defaults.spellSwapping = SWAP_MODES.LEVEL_UP;
+        defaults.spellSwapCount = 1;
         defaults.showCantrips = true;
         break;
     }
@@ -378,7 +502,9 @@ export class RuleSet {
     const classPreparedSpells = preparedByClass[classIdentifier] || [];
     const affectedKeys = new Set(affectedSpells.map((s) => s.classSpellKey));
     preparedByClass[classIdentifier] = classPreparedSpells.filter((key) => !affectedKeys.has(key));
-    await actor.setFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS, preparedByClass);
+    const allowance = SpellManager.getAllowance(actor, classIdentifier);
+    allowance.baseline = allowance.baseline.filter((key) => !affectedKeys.has(key));
+    await actor.update({ [`flags.${MODULE.ID}.${FLAGS.PREPARED_SPELLS_BY_CLASS}`]: preparedByClass, [`flags.${MODULE.ID}.${FLAGS.PREP_ALLOWANCE}.${classIdentifier}`]: allowance });
     const affectedUuids = new Set(affectedSpells.map((s) => s.uuid));
     const spellIdsToRemove = actor.items
       .filter((item) => {

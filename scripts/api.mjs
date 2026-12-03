@@ -1,8 +1,9 @@
-import { PartyCoordinator, SpellBook } from './apps/_module.mjs';
-import { MODULE, SETTINGS } from './constants.mjs';
+import { LevelUpAssist, PartyCoordinator, SpellBook } from './apps/_module.mjs';
+import { MODULE, SETTINGS, TEMPLATES } from './constants.mjs';
 import { fetchAllSpells, findAllSpellLists, getEligibleSpellPacks, syncGrantedSpellList as syncGrantedList } from './data/_module.mjs';
-import { ClassRules } from './dialogs/_module.mjs';
-import { PartyMode, RuleSet, SpellManager, WizardBook } from './managers/_module.mjs';
+import { buildClassSpellKey } from './data/class-spell-key.mjs';
+import { ClassRules, LoadoutSelector } from './dialogs/_module.mjs';
+import { ClassManager, PartyMode, RuleSet, SpellManager, WizardBook } from './managers/_module.mjs';
 import { extractSpellFilterData } from './ui/_module.mjs';
 
 const { DialogV2 } = foundry.applications.api;
@@ -155,11 +156,14 @@ export async function spellSlotTracker() {
     ui.notifications.info(_loc('SPELLBOOK.API.SlotTracker.NoSlots', { name: actor.name }));
     return;
   }
-  const heading = _loc('SPELLBOOK.API.SlotTracker.ChatHeading', { name: actor.name, title: _loc('SPELLBOOK.API.SlotTracker.ChatTitle') });
   const lvl = _loc('DND5E.Level');
   const usedLabel = _loc('SPELLBOOK.API.SlotTracker.Used');
   const remaining = _loc('SPELLBOOK.API.SlotTracker.Remaining');
-  const content = `<h3>${heading}</h3><table><tr><th>${lvl}</th><th>${usedLabel}</th><th>${remaining}</th></tr>${rows.join('')}</table>`;
+  const header = await foundry.applications.handlebars.renderTemplate(TEMPLATES.COMPONENTS.CARD_HEADER, { icon: 'fa-wand-sparkles', title: _loc('SPELLBOOK.API.SlotTracker.ChatTitle') });
+  const content = `<div class="spell-book-chat-message sb-card">
+    ${header}
+    <div class="sb-card-body"><table class="sb-card-table"><tr><th>${lvl}</th><th>${usedLabel}</th><th>${remaining}</th></tr>${rows.join('')}</table></div>
+  </div>`;
   await ChatMessage.create({ user: game.user.id, speaker: ChatMessage.getSpeaker({ actor }), content });
 }
 
@@ -233,17 +237,7 @@ export async function spellsNotInLists() {
   }
   const spellLists = await findAllSpellLists();
   const inLists = new Set();
-  for (const list of spellLists) {
-    try {
-      const doc = list.document ?? (await fromUuid(list.uuid));
-      if (!doc?.system?.spells) continue;
-      const spells = doc.system.spells;
-      if (spells instanceof Set) for (const uuid of spells) inLists.add(uuid);
-      else if (Array.isArray(spells)) for (const uuid of spells) inLists.add(uuid);
-    } catch (error) {
-      ATLAS.log(2, `Spells-not-in-lists: failed to process spell list ${list.name}`, error);
-    }
-  }
+  for (const list of spellLists) for (const uuid of list.system?.spells ?? []) inLists.add(uuid);
   const missing = [];
   for (const uuid of allSpells) {
     if (inLists.has(uuid)) continue;
@@ -371,7 +365,8 @@ export async function getSpellList(query) {
   const matches =
     typeof query === 'string' ? (list) => list.name.toLowerCase() === query.toLowerCase() : (list) => list.identifier === query.identifier && (!query.type || list.system?.type === query.type);
   const candidates = (await findAllSpellLists()).filter((list) => !list.isGranted && !hiddenLists.includes(list.uuid) && matches(list));
-  return (candidates.find((list) => list.isModified || list.isCustom || list.isMerged) ?? candidates[0])?.document ?? null;
+  const match = candidates.find((list) => list.isModified || list.isCustom || list.isMerged) ?? candidates[0];
+  return match ? fromUuid(match.uuid) : null;
 }
 
 /**
@@ -386,9 +381,51 @@ export async function setSubclassSpellLists(actor, classIdentifier, uuids) {
   return RuleSet.updateClassRules(actor, classIdentifier, { customSubclassSpellList: uuids });
 }
 
+/**
+ * Check a proposed prepared set for one class with the referee, without saving.
+ * @param {object} actor - The actor document
+ * @param {string} classIdentifier - The class identifier
+ * @param {string[]} uuids - Spell UUIDs to prepare
+ * @returns {Promise<object>} The referee receipt
+ */
+export async function evaluatePreparation(actor, classIdentifier, uuids) {
+  return SpellManager.review(
+    actor,
+    classIdentifier,
+    uuids.map((uuid) => buildClassSpellKey(classIdentifier, uuid))
+  );
+}
+
+/**
+ * Save a prepared set for one class through the referee's save gate.
+ * @param {object} actor - The actor document
+ * @param {string} classIdentifier - The class identifier
+ * @param {string[]} uuids - Spell UUIDs to prepare
+ * @param {object} [options] - Save options
+ * @param {boolean} [options.override] - Save even when the referee objects
+ * @returns {Promise<object>} `{blocked, receipt}` or `{changes, receipt}`
+ */
+export async function savePreparedSpells(actor, classIdentifier, uuids, { override = false } = {}) {
+  return SpellManager.savePreparedUuids(actor, classIdentifier, uuids, { override });
+}
+
+/**
+ * Credit a class's swap allowance, e.g. when another module handles rests.
+ * @param {object} actor - The actor document
+ * @param {string} classIdentifier - The class identifier
+ * @param {string} trigger - 'levelUp', 'longRest' or 'shortRest'
+ * @param {object} [options] - `{ level, restId }`
+ * @returns {Promise<object|null>} The written allowance, or null when nothing changed
+ */
+export async function creditAllowance(actor, classIdentifier, trigger, options = {}) {
+  return SpellManager.creditAllowance(actor, classIdentifier, trigger, options);
+}
+
 /** Wire up the public API surface and expose it on the SPELLBOOK global. */
 export function exposeApi() {
   const api = {
+    creditAllowance,
+    evaluatePreparation,
     flagPurge,
     getSpellLearningCost,
     getSpellList,
@@ -397,6 +434,7 @@ export function exposeApi() {
     openClassRulesForActor,
     openPartyCoordinator,
     openSpellBookForActor,
+    savePreparedSpells,
     setClassSpellLists,
     setSubclassSpellLists,
     spellBookQuickAccess,
@@ -406,7 +444,7 @@ export function exposeApi() {
     syncGrantedSpellList,
     debugSpell
   };
-  globalThis.SPELLBOOK = { api };
+  globalThis.SPELLBOOK = { api, managers: { ClassManager, RuleSet, SpellManager, WizardBook }, apps: { ClassRules, LevelUpAssist, LoadoutSelector, SpellBook } };
   game.modules.get(MODULE.ID).api = api;
   ATLAS.log(3, 'Module API registered');
 }

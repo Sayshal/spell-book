@@ -1,6 +1,7 @@
 import {
   ASSETS,
   CLASS_RULE_NAMES,
+  ENFORCEMENT_MODES,
   FLAGS,
   HOOKS,
   MODULE,
@@ -13,10 +14,11 @@ import {
   WIZARD_DEFAULTS,
   WIZARD_SPELL_SOURCE
 } from '../constants.mjs';
-import { buildClassSpellKey, fetchAllSpells, getConfigLabel, getSpellSourceDocument, getTargetUserId, isGrantedSpell, loadUserSpellData, scanForScrollSpells } from '../data/_module.mjs';
+import { buildClassSpellKey, parseClassSpellKey, getConfigLabel, getSpellSourceDocument, getTargetUserId, isGrantedSpell, loadUserSpellData, scanForScrollSpells } from '../data/_module.mjs';
 import { ClassRules, LoadoutSelector, SpellComparison, SpellNotes } from '../dialogs/_module.mjs';
 import { refreshChrisPremades } from '../integrations/chris-premades.mjs';
 import { ClassManager, Loadouts, PartyMode, RuleSet, SpellDataManager, SpellManager, WizardBook } from '../managers/_module.mjs';
+import { LevelUpAssist } from './level-up-assist.mjs';
 import {
   addSpellToActorFavorites,
   bindFilterListeners,
@@ -31,6 +33,8 @@ import {
   unbindFilterListeners
 } from '../ui/_module.mjs';
 import { requestCopyApproval } from '../utils/copy-approval.mjs';
+import { requestPrepApproval } from '../utils/prep-approval.mjs';
+import { offerStalePreparedRemoval } from '../utils/stale-spells.mjs';
 import { PartyCoordinator } from './party-coordinator.mjs';
 import { SpellListManager } from './spell-list-manager.mjs';
 
@@ -65,9 +69,11 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       openPartyManager: SpellBook.#onOpenPartyManager,
       toggleSpellHeader: SpellBook.#onToggleSpellLevel,
       saveSpells: SpellBook.#onSaveSpells,
+      requestPrepApproval: SpellBook.#onRequestPrepApproval,
       resetState: SpellBook.#onResetState,
       toggleDetach: SpellBook.#onToggleDetach,
       openManager: SpellBook.#onOpenManager,
+      openAssist: SpellBook.#onOpenAssist,
       closeSpellBook: SpellBook.#onClose
     }
   };
@@ -84,10 +90,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @type {Map<string, { results: object[], allResults: object[], resultIndex: number, loaded: boolean }>} Per-class runtime state */
   #state = new Map();
 
-  /** @type {Promise<object[]>} Cold fetch of all spells for filter dropdown population */
-  #coldFetchPromise = null;
-
-  /** @type {object|null} Cached filter dropdown options extracted from cold fetch */
+  /** @type {object|null} Filter dropdown options gathered from the loaded class tabs */
   #filterOptions = null;
 
   /** @type {Function} Debounced filter application bound to search inputs */
@@ -102,6 +105,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @type {Map<string, Map<string, boolean>>} Pending checkbox changes per tab, keyed by spell UUID */
   #pendingChanges = new Map();
 
+  /** @type {Map<string, object>} Latest referee receipt per class tab */
+  #receipts = new Map();
+
+  /** @type {Map<string, number>} Render sequence per tab, so a slow receipt never overwrites a newer one */
+  #receiptSeq = new Map();
+
   /**
    * @param {object} [options] - Application options
    * @param {object} options.actor - The actor whose spell book to display
@@ -109,7 +118,6 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   constructor({ actor, ...options } = {}) {
     super(options);
     this.actor = actor;
-    this.#coldFetchPromise = fetchAllSpells();
     this.#debouncedApplyFilters = foundry.utils.debounce(() => this.#applyFiltersForActive(), SEARCH_DEBOUNCE_DELAY);
   }
 
@@ -130,9 +138,10 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   _configureRenderParts(options) {
     const parts = super._configureRenderParts(options);
     const classes = ClassManager.detectSpellcastingClasses(this.actor);
-    for (const id of Object.keys(classes)) parts[id] = { template: TEMPLATES.APPS.PLAYER.TAB_PREPARE, templates: [] };
-    for (const wiz of ClassManager.getWizardEnabledClasses(this.actor)) parts[`wizardbook-${wiz.identifier}`] = { template: TEMPLATES.APPS.PLAYER.TAB_LEARN, templates: [] };
-    if (this.#hasGrantedSpells()) parts[TAB_IDS.GRANTED] = { template: TEMPLATES.APPS.PLAYER.TAB_GRANTED, templates: [] };
+    for (const id of Object.keys(classes)) parts[id] = { template: TEMPLATES.APPS.PLAYER.TAB_PREPARE, templates: [], scrollable: ['.spell-list-items'] };
+    for (const wiz of ClassManager.getWizardEnabledClasses(this.actor))
+      parts[`wizardbook-${wiz.identifier}`] = { template: TEMPLATES.APPS.PLAYER.TAB_LEARN, templates: [], scrollable: ['.spell-list-items'] };
+    if (this.#hasGrantedSpells()) parts[TAB_IDS.GRANTED] = { template: TEMPLATES.APPS.PLAYER.TAB_GRANTED, templates: [], scrollable: ['.spell-list-items'] };
     return parts;
   }
 
@@ -199,7 +208,25 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     context.partyModeActive = this.actor.getFlag(MODULE.ID, FLAGS.PARTY_MODE_ENABLED) || false;
     context.detached = options.window?.attach ? false : options.window?.detach ? true : !!this.window.windowId;
     context.isGM = game.user.isGM;
+    const todos = await Promise.all(Object.keys(this.actor.spellcastingClasses ?? {}).map((classId) => LevelUpAssist.todo(this.actor, classId)));
+    const total = todos.reduce((sum, todo) => sum + todo.total, 0);
+    context.assist = total ? { label: _loc('SPELLBOOK.Assist.Badge', { count: total }) } : null;
     return context;
+  }
+
+  /**
+   * Stage a prepared list for a class as unsaved changes and show that class.
+   * @param {string} classId - The class identifier
+   * @param {string[]} uuids - UUIDs to show as prepared
+   */
+  stagePending(classId, uuids) {
+    const target = new Set(uuids);
+    const changes = new Map();
+    for (const uuid of new Set([...this.getCurrentPreparedUuids(classId), ...target])) changes.set(uuid, target.has(uuid));
+    if (this.tabGroups.primary !== classId) this.changeTab(classId, 'primary');
+    this.#pendingChanges.set(classId, changes);
+    this.#restorePendingChanges(classId);
+    this.#renderReceipt(classId);
   }
 
   /** @override */
@@ -234,27 +261,11 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       if (!cb?.dataset?.uuid) return;
       event.stopPropagation();
       const tabId = htmlElement.dataset.tab;
-      const classId = this.#resolveClassId(tabId);
-      const spellLevel = parseInt(cb.closest('li')?.dataset?.spellLevel ?? cb.closest('.spell-level')?.dataset?.level ?? '-1', 10);
-      if (spellLevel === 0 && cb.checked && classId) {
-        const spell = fromUuidSync(cb.dataset.uuid);
-        if (spell) {
-          const check = SpellManager.canChangeCantripStatus(this.actor, spell, true, null, classId);
-          if (!check.allowed) {
-            cb.checked = false;
-            if (check.message) ui.notifications.warn(check.message, { localize: true });
-            return;
-          }
-        }
-      }
       const sbCheckbox = cb.closest('.sb-checkbox');
       if (sbCheckbox) sbCheckbox.classList.toggle('checked', cb.checked);
       const spellItem = cb.closest('.spell-item');
       if (spellItem) spellItem.classList.toggle('prepared-spell', cb.checked);
-      if (tabId && !this.#isLearnTab(tabId)) {
-        if (spellLevel === 0) this.#updateCantripCounter(tabId);
-        else this.#updatePreparationFooter(tabId);
-      }
+      if (tabId && !this.#isLearnTab(tabId)) this.#renderReceipt(tabId);
     });
   }
 
@@ -262,8 +273,15 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   _onFirstRender(context, options) {
     super._onFirstRender(context, options);
     Hooks.callAll(HOOKS.SPELL_BOOK_OPENED, { actor: this.actor, app: this });
-    this.#initializeFilters();
     if (this.tabGroups.primary) this.#loadClassData(this.tabGroups.primary);
+    this.#checkStalePrepared();
+  }
+
+  /** Offer to unprepare spells that left their class's spell list, then reload the affected tabs. */
+  async #checkStalePrepared() {
+    if (!this.actor.isOwner) return;
+    const changed = await offerStalePreparedRemoval(this.actor, Object.keys(this.actor.spellcastingClasses ?? {}), detachedRenderOptions(this));
+    for (const classId of changed) if (this.#state.has(classId)) this.#invalidateAndReload(classId);
   }
 
   /** @override */
@@ -345,12 +363,10 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   #savePendingChanges() {
     const activeTab = this.tabGroups.primary;
     if (!activeTab || this.#isLearnTab(activeTab)) return;
-    const panel = this.#getPanelEl(activeTab);
-    if (!panel) return;
+    const checkboxes = this.#getPanelEl(activeTab)?.querySelectorAll('input[type="checkbox"][data-uuid]');
+    if (!checkboxes?.length) return;
     const changes = new Map();
-    for (const cb of panel.querySelectorAll('input[type="checkbox"][data-uuid]')) {
-      changes.set(cb.dataset.uuid, cb.checked);
-    }
+    for (const cb of checkboxes) changes.set(cb.dataset.uuid, cb.checked);
     this.#pendingChanges.set(activeTab, changes);
   }
 
@@ -598,7 +614,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
               name: l.name,
               icon: '<i class="fas fa-check"></i>',
               onClick: async () => {
-                await LoadoutSelector.applySpellConfiguration(this.actor, classId, l.spellConfiguration || [], l);
+                await LoadoutSelector.applySpellConfiguration(this.actor, classId, l.spellConfiguration || [], l, { override: game.user.isGM });
                 await this.refreshClassTab(classId);
               }
             }))
@@ -628,6 +644,14 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
    */
   static #onOpenPartyManager() {
     new PartyCoordinator({ actor: this.actor }).render({ force: true, ...detachedRenderOptions(this) });
+  }
+
+  /**
+   * Open the Level Up Assist for every class with work.
+   * @this {SpellBook}
+   */
+  static #onOpenAssist() {
+    LevelUpAssist.open(this.actor, Object.keys(this.actor.spellcastingClasses ?? {}));
   }
 
   /**
@@ -741,8 +765,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#pendingChanges.delete(classIdentifier);
     if (!this.#state.get(classIdentifier)?.loaded) return;
     await this.#renderClassResults(classIdentifier);
-    this.#updateCantripCounter(classIdentifier);
-    this.#updatePreparationFooter(classIdentifier);
+    this.#renderReceipt(classIdentifier);
   }
 
   /** Invalidate and reload every class tab currently loaded (e.g. after Class Rules changes). */
@@ -792,11 +815,11 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       if (scrollOnly.length) results = [...scrollOnly, ...results];
     }
     this.#state.set(tabId, { results, allResults: results, loaded: true });
+    await this.#addFilterOptions(results);
     await this.#applyFilters(tabId, { preserveScroll: true });
     if (isLearn) await this.#updateWizardCounters(tabId);
     else if (!isGranted) {
-      this.#updateCantripCounter(tabId);
-      this.#updatePreparationFooter(tabId);
+      this.#renderReceipt(tabId);
     }
   }
 
@@ -1142,17 +1165,36 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     return tpl.content.firstElementChild;
   }
 
-  /** Await cold fetch, extract filter options, and render the dropdown bar into all class panels. */
-  async #initializeFilters() {
-    const allSpells = await this.#coldFetchPromise;
+  /**
+   * Add a loaded tab's schools, casting times and sources to the filter dropdowns, rendering the sidebar filters on the first call.
+   * @param {object[]} spells - The tab's loaded spells
+   */
+  async #addFilterOptions(spells) {
     if (!this.element) return;
-    this.#filterOptions = SpellBook.#extractFilterOptions(allSpells);
-    await this.#renderSidebarFilters();
+    const found = SpellBook.#extractFilterOptions(spells);
+    if (!this.#filterOptions) {
+      this.#filterOptions = found;
+      await this.#renderSidebarFilters();
+      return;
+    }
+    for (const [key, name] of [
+      ['schools', 'filter-school'],
+      ['activationTypes', 'filter-castingTime'],
+      ['sources', 'filter-source']
+    ]) {
+      const known = new Set(this.#filterOptions[key].map(([value]) => value));
+      const select = this.element.querySelector(`select[name="${name}"]`);
+      for (const [value, label] of found[key]) {
+        if (known.has(value)) continue;
+        this.#filterOptions[key].push([value, label]);
+        select?.append(new Option(label, value));
+      }
+    }
   }
 
   /**
-   * Extract unique filter dropdown values from the full spell index.
-   * @param {object[]} spells - Full spell index from cold fetch
+   * Extract unique filter dropdown values from a set of spells.
+   * @param {object[]} spells - Spells to read
    * @returns {{ schools: Array, activationTypes: Array, sources: Array, damageTypes: Array, conditions: Array }} Sorted filter option arrays
    */
   static #extractFilterOptions(spells) {
@@ -1392,8 +1434,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     if (event.shiftKey) {
       for (const tabId of this.#state.keys()) {
         if (this.#isLearnTab(tabId) || this.#isGrantedTab(tabId)) continue;
-        this.#updateCantripCounter(tabId);
-        this.#updatePreparationFooter(tabId);
+        this.#renderReceipt(tabId);
       }
     }
   }
@@ -1426,6 +1467,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       };
     }
     const classChanges = {};
+    const blocked = new Map();
     for (const [classId, classSpellData] of Object.entries(spellDataByClass)) {
       const ritualMode = RuleSet.getClassRule(this.actor, classId, CLASS_RULE_NAMES.RITUAL_CASTING, RITUAL_CASTING_MODES.NONE);
       if (ritualMode === RITUAL_CASTING_MODES.ALWAYS) {
@@ -1444,28 +1486,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
           }
         }
       }
-      const changes = await SpellManager.saveClassSpecificPreparedSpells(this.actor, classId, classSpellData);
-      if (SpellManager.getSettings(this.actor, classId).notifyGm) {
-        let curCantrips = 0;
-        let curSpells = 0;
-        for (const d of Object.values(classSpellData)) {
-          if (!d.isPrepared) continue;
-          if (d.spellLevel === 0) curCantrips++;
-          else curSpells++;
-        }
-        const maxCantrips = SpellManager.getMaxCantrips(this.actor, classId);
-        const scData = this.actor.spellcastingClasses?.[classId];
-        const baseMax = scData?.preparation?.max ?? scData?.spellcasting?.preparation?.max ?? this.actor.system.attributes?.preparation?.max ?? 0;
-        const maxSpells = Math.max(0, baseMax + RuleSet.getClassRule(this.actor, classId, CLASS_RULE_NAMES.SPELL_PREPARATION_BONUS, 0));
-        classChanges[classId] = {
-          className: scData?.name ?? classId,
-          changes,
-          overLimits: {
-            cantrips: { current: curCantrips, max: maxCantrips, isOver: maxCantrips > 0 && curCantrips > maxCantrips },
-            spells: { current: curSpells, max: maxSpells, isOver: maxSpells > 0 && curSpells > maxSpells }
-          }
-        };
+      const result = await SpellManager.saveClassSpecificPreparedSpells(this.actor, classId, classSpellData, { override: game.user.isGM, report: false });
+      if (result.blocked) {
+        blocked.set(classId, result.receipt);
+        continue;
       }
+      classChanges[classId] = SpellManager.reportEntry(this.actor, classId, result.changes, result.receipt);
       if (ritualMode !== RITUAL_CASTING_MODES.ALWAYS) {
         const ritualSpells = this.actor.itemTypes.spell.filter(
           (s) => s.system?.method === 'ritual' && ClassManager.getSpellClassIdentifier(s) === classId && s.flags?.[MODULE.ID]?.isModuleRitual === true
@@ -1484,59 +1510,110 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
         if (idsToRemove?.length) await this.actor.deleteEmbeddedDocuments('Item', idsToRemove);
       }
     }
-    this.#pendingChanges.clear();
-    if (Object.keys(classChanges).length) await SpellManager.sendNotification({ actorName: this.actor.name, classChanges });
-    await refreshChrisPremades(this.actor);
-    ui.notifications.info('SPELLBOOK.UI.ChangesSaved', { localize: true });
-    for (const cb of this.element.querySelectorAll('input[type="checkbox"][data-uuid]')) cb.dataset.wasPrepared = String(cb.checked);
+    for (const tabId of [...this.#pendingChanges.keys()]) if (!blocked.has(this.#resolveClassId(tabId))) this.#pendingChanges.delete(tabId);
+    if (Object.keys(classChanges).length) await SpellManager.sendNotification({ actor: this.actor, classChanges });
+    if (blocked.size < Object.keys(spellDataByClass).length) {
+      await refreshChrisPremades(this.actor);
+      ui.notifications.info('SPELLBOOK.UI.ChangesSaved', { localize: true });
+    }
+    for (const cb of this.element.querySelectorAll('input[type="checkbox"][data-uuid]')) if (!blocked.has(cb.dataset.classIdentifier)) cb.dataset.wasPrepared = String(cb.checked);
+    for (const receipt of blocked.values()) SpellManager.notifyBlocked(receipt);
+    for (const tabId of this.#state.keys()) this.#renderReceipt(tabId);
   }
 
   /**
-   * Update the cantrip counter display and lock/unlock unchecked cantrip checkboxes.
+   * Proposed prepared keys for a class tab.
    * @param {string} tabId - The prep-mode tab id
+   * @returns {Set<string>} Class spell keys
    */
-  #updateCantripCounter(tabId) {
-    const panel = this.#getPanelEl(tabId);
-    const baseClass = this.#resolveClassId(tabId);
-    if (!panel || !baseClass) return;
-    let current = 0;
-    for (const cb of panel.querySelectorAll('.spell-level[data-level="0"] .spell-list input[type="checkbox"]')) {
-      if (cb.checked) current++;
-    }
-    const max = SpellManager.getMaxCantrips(this.actor, baseClass);
-    const counter = panel.querySelector('.cantrip-count');
-    if (counter) {
-      counter.textContent = _loc('SPELLBOOK.Cantrips.Counter', { current, max });
-      counter.classList.toggle('at-max', current >= max);
-    }
-    for (const li of panel.querySelectorAll('.spell-level[data-level="0"] .spell-list li')) {
-      const cb = li.querySelector('input[type="checkbox"]');
-      if (!cb || cb.checked) continue;
-      cb.disabled = false;
-      delete cb.dataset.tooltip;
-    }
+  #buildProposal(tabId) {
+    const classId = this.#resolveClassId(tabId);
+    return new Set(this.getCurrentPreparedUuids(tabId).map((uuid) => buildClassSpellKey(classId, uuid)));
   }
 
   /**
-   * Update the prep-mode footer preparation count display.
-   * Reads per-class max from spellcasting config (dnd5e 5.3 scale values) + preparation bonus.
+   * Evaluate a class tab's proposal and render the receipt.
    * @param {string} tabId - The prep-mode tab id
+   * @returns {Promise<void>}
    */
-  #updatePreparationFooter(tabId) {
+  async #renderReceipt(tabId) {
     const panel = this.#getPanelEl(tabId);
-    const footer = panel?.querySelector('.prep-count');
-    if (!footer) return;
-    const baseClass = this.#resolveClassId(tabId);
-    const spellcastingData = this.actor.spellcastingClasses?.[baseClass];
-    const baseMax = spellcastingData?.preparation?.max ?? spellcastingData?.spellcasting?.preparation?.max ?? this.actor.system.attributes?.preparation?.max ?? 0;
-    const bonus = RuleSet.getClassRule(this.actor, baseClass, CLASS_RULE_NAMES.SPELL_PREPARATION_BONUS, 0);
-    const max = Math.max(0, baseMax + bonus);
-    let current = 0;
-    for (const cb of panel.querySelectorAll('.spell-level:not([data-level="0"]) input[type="checkbox"][data-class-identifier]')) {
-      if (cb.checked) current++;
+    const classId = this.#resolveClassId(tabId);
+    if (!panel || !classId || this.#isLearnTab(tabId) || this.#isGrantedTab(tabId)) return;
+    const seq = (this.#receiptSeq.get(tabId) ?? 0) + 1;
+    this.#receiptSeq.set(tabId, seq);
+    const keys = this.#buildProposal(tabId);
+    const receipt = await SpellManager.review(this.actor, classId, keys);
+    if (this.#receiptSeq.get(tabId) !== seq) return;
+    this.#receipts.set(tabId, receipt);
+    const off = receipt.mode === ENFORCEMENT_MODES.OFF;
+    const counter = (selector, kind, key) => {
+      const el = panel.querySelector(selector);
+      if (!el) return;
+      const current = receipt.counts[kind] ?? 0;
+      const max = receipt.caps[kind] ?? 0;
+      el.textContent = _loc(key, { current, max });
+      el.classList.toggle('at-max', max > 0 && current >= max);
+      el.classList.toggle('over-max', max > 0 && current > max);
+    };
+    counter('.cantrip-count', 'cantrip', 'SPELLBOOK.Cantrips.Counter');
+    counter('.prep-count', 'spell', 'SPELLBOOK.Preparation.Counter');
+    for (const el of panel.querySelectorAll('.spell-item.violation, .spell-item.referee-add, .spell-item.referee-drop')) {
+      el.classList.remove('violation', 'referee-add', 'referee-drop');
+      delete el.dataset.reason;
     }
-    footer.textContent = _loc('SPELLBOOK.Preparation.Counter', { current, max });
-    footer.classList.toggle('at-max', max > 0 && current >= max);
+    const row = (key) => panel.querySelector(`input[type="checkbox"][data-uuid="${CSS.escape(parseClassSpellKey(key).spellUuid)}"]`)?.closest('.spell-item');
+    for (const key of receipt.adds) row(key)?.classList.add('referee-add');
+    for (const key of receipt.drops) row(key)?.classList.add('referee-drop');
+    const footerWarnings = [];
+    if (!off) {
+      for (const violation of receipt.violations) {
+        const reason = SpellManager.describeViolation(violation);
+        if (!violation.key) {
+          footerWarnings.push(reason);
+          continue;
+        }
+        const el = row(violation.key);
+        if (!el) continue;
+        el.classList.add('violation');
+        el.dataset.reason = el.dataset.reason ? `${el.dataset.reason} ${reason}` : reason;
+      }
+    }
+    const footer = panel.querySelector('.preparation-footer');
+    if (footer) {
+      footer.classList.toggle('referee-warning', footerWarnings.length > 0);
+      if (footerWarnings.length) footer.dataset.tooltip = footerWarnings.join('<br>');
+      else delete footer.dataset.tooltip;
+    }
+    const request = panel.querySelector('[data-action="requestPrepApproval"]');
+    if (request) request.hidden = receipt.ok || receipt.mode !== ENFORCEMENT_MODES.BLOCK || game.user.isGM;
+    this.#renderSaveIssues();
+  }
+
+  /** Show the total number of rule issues across loaded class tabs on the Save button. */
+  #renderSaveIssues() {
+    const save = this.element?.querySelector('[data-action="saveSpells"]');
+    if (!save) return;
+    let issues = 0;
+    for (const receipt of this.#receipts.values()) if (receipt.mode !== ENFORCEMENT_MODES.OFF) issues += receipt.violations.filter((v) => !v.warning).length;
+    save.classList.toggle('has-issues', issues > 0);
+    if (issues) save.dataset.issues = issues;
+    else delete save.dataset.issues;
+    save.dataset.tooltip = issues ? _loc(`SPELLBOOK.Referee.SaveIssues.${game.i18n.pluralRules.select(issues)}`, { count: issues }) : _loc('ATLAS.Common.Save');
+  }
+
+  /**
+   * Whisper the GMs the active class's blocked proposal.
+   * @this {SpellBook}
+   * @param {Event} _event - Triggering event (unused)
+   * @param {HTMLElement} target - The request button
+   */
+  static async #onRequestPrepApproval(_event, target) {
+    const tabId = target.closest('.tab[data-tab]')?.dataset.tab ?? this.tabGroups.primary;
+    await this.#renderReceipt(tabId);
+    const receipt = this.#receipts.get(tabId);
+    if (!receipt || receipt.ok) return;
+    await requestPrepApproval(this.actor, this.#resolveClassId(tabId), this.getCurrentPreparedUuids(tabId), receipt);
   }
 
   /**

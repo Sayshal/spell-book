@@ -43,11 +43,22 @@ async function checkSpellcastingLists(actor) {
   const nextFlag = missing.map((c) => c.identifier);
   const unchanged = nextFlag.length === notified.size && nextFlag.every((id) => notified.has(id));
   if (!unchanged) await actor.setFlag(MODULE.ID, FLAGS.SPELLCASTING_NOTIFIED, nextFlag);
+  const missingIds = new Set(nextFlag);
+  const resolved = noticesFor(actor).filter((m) => {
+    const classIds = m.flags[MODULE.ID].classes;
+    return classIds ? classIds.every((id) => !missingIds.has(id)) : !missingIds.size;
+  });
+  if (resolved.length) await ChatMessage.deleteDocuments(resolved.map((m) => m.id));
   const fresh = missing.filter((c) => !notified.has(c.identifier));
   if (!fresh.length) return;
   const recipients = game.users.filter((u) => u.isGM || actor.testUserPermission(u, 'OWNER')).map((u) => u.id);
-  const content = await renderTemplate(TEMPLATES.COMPONENTS.SPELLCASTING_NOTICE, { actorName: actor.name, actorUuid: actor.uuid, classes: fresh });
-  await ChatMessage.create({ content, speaker: ChatMessage.getSpeaker({ actor }), whisper: recipients, flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.SPELLCASTING_NOTICE } } });
+  const content = await renderTemplate(TEMPLATES.COMPONENTS.SPELLCASTING_NOTICE, { actorUuid: actor.uuid, classes: fresh });
+  await ChatMessage.create({
+    content,
+    speaker: ChatMessage.getSpeaker({ actor }),
+    whisper: recipients,
+    flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.SPELLCASTING_NOTICE, classes: fresh.map((c) => c.identifier) } }
+  });
   ATLAS.log(3, `Spellcasting list notice sent for ${actor.name}: ${fresh.map((c) => c.identifier).join(', ')}`);
 }
 
@@ -77,6 +88,34 @@ export function onAdvancementComplete(manager) {
   if (!manager?.actor) return;
   invalidateActorCaches(manager.actor);
   scheduleCheck(manager.actor);
+}
+
+/**
+ * Re-check the actor when its class rules change, so a notice is removed once every listed class has a spell list.
+ * @param {object} actor - The updated actor
+ * @param {object} changes - The update delta
+ */
+export function onSpellcastingRulesUpdate(actor, changes) {
+  if (foundry.utils.hasProperty(changes, `flags.${MODULE.ID}.${FLAGS.CLASS_RULES}`)) scheduleCheck(actor);
+}
+
+/**
+ * Spellcasting notice messages posted for an actor.
+ * @param {object} actor - The actor document
+ * @returns {object[]} Chat messages
+ */
+function noticesFor(actor) {
+  return game.messages.filter((m) => m.flags?.[MODULE.ID]?.[FLAGS.MESSAGE_TYPE] === MESSAGE_TYPES.SPELLCASTING_NOTICE && m.speaker.actor === actor.id);
+}
+
+/**
+ * Remove a deleted actor's spellcasting notices.
+ * @param {object} actor - The deleted actor
+ */
+export function onSpellcastingActorDelete(actor) {
+  if (!game.user.isActiveGM) return;
+  const notices = noticesFor(actor);
+  if (notices.length) ChatMessage.deleteDocuments(notices.map((m) => m.id));
 }
 
 /**

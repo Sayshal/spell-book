@@ -28,6 +28,62 @@ function buildItems(group, prefix, audience) {
   });
 }
 
+/**
+ * Display toggle groups the current user can edit.
+ * @returns {object[]} Groups of `{section, scope, kind, items}`
+ */
+export function buildDisplayGroups() {
+  const groups = [
+    { section: 'player-ui', scope: 'SpellBook', kind: 'UIElements', items: buildItems(PLAYER_UI, 'player-ui', 'player') },
+    { section: 'player-metadata', scope: 'SpellBook', kind: 'MetadataElements', items: buildItems(PLAYER_METADATA, 'player-metadata', 'player') }
+  ];
+  if (game.user.isGM) {
+    groups.push(
+      { section: 'gm-ui', scope: 'SpellListManager', kind: 'UIElements', items: buildItems(GM_UI, 'gm-ui', 'gm') },
+      { section: 'gm-metadata', scope: 'SpellListManager', kind: 'MetadataElements', items: buildItems(GM_METADATA, 'gm-metadata', 'gm') }
+    );
+  }
+  return groups.map((g) => ({
+    ...g,
+    label: _loc('SPELLBOOK.Settings.DetailsCustomization.GroupLegend', {
+      scope: _loc(`SPELLBOOK.Settings.DetailsCustomization.${g.scope}`),
+      section: _loc(`SPELLBOOK.Settings.DetailsCustomization.${g.kind}`)
+    })
+  }));
+}
+
+/**
+ * Wire each `[data-section]` group's select-all checkbox to its members.
+ * @param {HTMLElement} root - Element holding the groups
+ */
+export function wireSelectAll(root) {
+  for (const group of root.querySelectorAll('[data-section]')) {
+    const selectAll = group.querySelector('input.select-all');
+    const members = group.querySelectorAll('input[type="checkbox"][name]');
+    if (!selectAll || !members.length) continue;
+    const sync = () => {
+      const checked = Array.from(members).filter((m) => m.checked).length;
+      selectAll.checked = checked === members.length;
+      selectAll.indeterminate = checked > 0 && checked < members.length;
+    };
+    selectAll.addEventListener('change', () => members.forEach((m) => (m.checked = selectAll.checked)));
+    members.forEach((m) => m.addEventListener('change', sync));
+    sync();
+  }
+}
+
+/**
+ * Save display toggles found in form data and refresh open consumers.
+ * @param {object} data - Flat form data keyed by setting name
+ */
+export async function saveDisplaySettings(data) {
+  const settingKeys = UI_ELEMENTS.flatMap((element) => (game.user.isGM && element.gm ? [element.player, element.gm] : [element.player]));
+  const changed = settingKeys.filter((key) => key in data && game.settings.get(MODULE.ID, key) !== (data[key] === true || data[key] === 'true'));
+  if (!changed.length) return;
+  await Promise.all(changed.map((key) => game.settings.set(MODULE.ID, key, data[key] === true || data[key] === 'true')));
+  for (const id of ['player-spell-book', `spell-list-manager-${MODULE.ID}`]) foundry.applications.instances.get(id)?.refreshDisplay?.();
+}
+
 /** Spell detail display configuration dialog. */
 export class DetailsCustomization extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @override */
@@ -41,7 +97,7 @@ export class DetailsCustomization extends HandlebarsApplicationMixin(Application
   };
 
   /** @override */
-  static PARTS = { form: { template: TEMPLATES.DIALOGS.DETAILS_CUSTOMIZATION } };
+  static PARTS = { form: { template: TEMPLATES.DIALOGS.DETAILS_CUSTOMIZATION, scrollable: ['.scroll-body'] } };
 
   /** @override */
   get title() {
@@ -51,38 +107,14 @@ export class DetailsCustomization extends HandlebarsApplicationMixin(Application
   /** @override */
   async _prepareContext(options) {
     const context = await super._prepareContext(options);
-    context.isGM = game.user.isGM;
-    context.playerUI = buildItems(PLAYER_UI, 'player-ui', 'player');
-    context.playerMetadata = buildItems(PLAYER_METADATA, 'player-metadata', 'player');
-    context.gmUI = context.isGM ? buildItems(GM_UI, 'gm-ui', 'gm') : [];
-    context.gmMetadata = context.isGM ? buildItems(GM_METADATA, 'gm-metadata', 'gm') : [];
+    context.groups = buildDisplayGroups();
     return context;
   }
 
   /** @override */
   _onRender(context, options) {
     super._onRender(context, options);
-    const fieldsets = this.element.querySelectorAll('fieldset[data-section]');
-    fieldsets.forEach((fs) => {
-      const selectAll = fs.querySelector('input.select-all');
-      const members = fs.querySelectorAll('input[type="checkbox"][name]');
-      if (selectAll) selectAll.addEventListener('change', () => members.forEach((m) => (m.checked = selectAll.checked)));
-      members.forEach((cb) => cb.addEventListener('change', () => DetailsCustomization.#syncSelectAll(fs)));
-      DetailsCustomization.#syncSelectAll(fs);
-    });
-  }
-
-  /**
-   * Update a group's select-all checkbox state from its member checkboxes.
-   * @param {HTMLFieldSetElement} fieldset - Group fieldset
-   */
-  static #syncSelectAll(fieldset) {
-    const selectAll = fieldset.querySelector('input.select-all');
-    const members = fieldset.querySelectorAll('input[type="checkbox"][name]');
-    if (!selectAll || !members.length) return;
-    const checked = Array.from(members).filter((m) => m.checked).length;
-    selectAll.checked = checked === members.length;
-    selectAll.indeterminate = checked > 0 && checked < members.length;
+    wireSelectAll(this.element);
   }
 
   /**
@@ -92,14 +124,7 @@ export class DetailsCustomization extends HandlebarsApplicationMixin(Application
    * @param {object} formData - Processed form data
    */
   static async #onSubmit(_event, _form, formData) {
-    const data = formData.object;
-    const settingKeys = UI_ELEMENTS.flatMap((element) => (game.user.isGM && element.gm ? [element.player, element.gm] : [element.player]));
-    const writes = settingKeys.filter((key) => key in data).map((key) => game.settings.set(MODULE.ID, key, data[key] === true || data[key] === 'true'));
-    await Promise.all(writes);
-    for (const id of ['player-spell-book', `spell-list-manager-${MODULE.ID}`]) {
-      const app = foundry.applications.instances.get(id);
-      app?.refreshDisplay?.();
-    }
+    await saveDisplaySettings(formData.object);
     ATLAS.log(3, 'Details customization saved');
   }
 }

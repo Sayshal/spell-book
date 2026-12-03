@@ -1,58 +1,30 @@
-<div class="spell-book-chat-message spell-book-update-report">
-  <header class="sb-report-header">
-    <img class="sb-report-icon" src="modules/spell-book/assets/icon_colored.png" alt="" />
-    <div class="sb-report-titles">
-      <span class="sb-report-eyebrow">{{actorName}}</span>
-      <span class="sb-report-title">{{localize 'SPELLBOOK.Chat.UpdateReport.Title'}}</span>
-    </div>
-  </header>
-  {{#each classChanges}}
-    {{#if this.hasChanges}}
-      <section class="sb-report-class">
-        <h3>{{this.className}}</h3>
+<div class="spell-book-chat-message sb-card">
+  {{> "modules/spell-book/templates/components/card-header.hbs" icon="fa-book-open" title=(localize 'SPELLBOOK.Chat.UpdateReport.Title') subtitle=subtitle}}
+  <div class="sb-card-body">
+    {{#each classChanges}}
+      <section class="sb-card-section">
+        {{#if @root.multiple}}<h3>{{this.className}}</h3>{{/if}}
         {{#if this.hasRows}}
-          <table class="sb-change-table">
-            <tbody>
-              {{#if this.removed.length}}
-                <tr class="sb-change-head sb-change-removed">
-                  <th>{{localize 'SPELLBOOK.Notifications.Removed'}}</th>
-                  <th class="sb-change-lvl">{{localize 'SPELLBOOK.Notifications.Level'}}</th>
-                </tr>
-                {{#each this.removed}}
-                  <tr class="sb-change-row">
-                    <td class="sb-change-name">{{this.link}}</td>
-                    <td class="sb-change-lvl">{{this.level}}</td>
-                  </tr>
-                {{/each}}
-              {{/if}}
-              {{#if this.added.length}}
-                <tr class="sb-change-head sb-change-added">
-                  <th>{{localize 'SPELLBOOK.Notifications.Added'}}</th>
-                  <th class="sb-change-lvl">{{localize 'SPELLBOOK.Notifications.Level'}}</th>
-                </tr>
-                {{#each this.added}}
-                  <tr class="sb-change-row">
-                    <td class="sb-change-name">{{this.link}}</td>
-                    <td class="sb-change-lvl">{{this.level}}</td>
-                  </tr>
-                {{/each}}
-              {{/if}}
-            </tbody>
-          </table>
+          <ul class="sb-card-rows">
+            {{#each this.rows}}
+              <li class="{{#if this.added}}added{{else}}removed{{/if}}"><span class="sb-pm">{{#if this.added}}+{{else}}&minus;{{/if}}</span><span class="sb-name">{{this.link}}</span><span class="sb-lvl">{{this.level}}</span></li>
+            {{/each}}
+          </ul>
         {{/if}}
-        {{#if this.overLimits.cantrips.isOver}}
-          <p class="sb-report-warning"><strong class="warning">{{localize 'SPELLBOOK.Notifications.CantripOverLimit'}}:</strong>
-            {{this.overLimits.cantrips.current}}/{{this.overLimits.cantrips.max}}
-            ({{this.overLimits.cantrips.overCount}} over)
-          </p>
+        {{#if this.violations.length}}
+          <div class="sb-card-issue">
+            <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+            <ul>
+              {{#each this.violations}}
+                <li>{{this.spell}} {{this.reason}}</li>
+              {{/each}}
+            </ul>
+          </div>
         {{/if}}
-        {{#if this.overLimits.spells.isOver}}
-          <p class="sb-report-warning"><strong class="warning">{{localize 'SPELLBOOK.Notifications.SpellOverLimit'}}:</strong>
-            {{this.overLimits.spells.current}}/{{this.overLimits.spells.max}}
-            ({{this.overLimits.spells.overCount}} over)
-          </p>
+        {{#if this.override}}
+          <p class="sb-card-override"><i class="fas fa-gavel" aria-hidden="true"></i> {{localize 'SPELLBOOK.Referee.Override'}}</p>
         {{/if}}
       </section>
-    {{/if}}
-  {{/each}}
+    {{/each}}
+  </div>
 </div>

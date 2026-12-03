@@ -1,0 +1,131 @@
+<div class="assist-wrapper">
+  {{#if classTabs.length}}
+    <nav class="assist-classes">
+      {{#each classTabs}}
+        <button type="button" class="assist-class {{#if active}}active{{/if}} {{#if done}}done{{/if}}" data-action="selectClass" data-class-id="{{classId}}">
+          <img src="{{img}}" alt="" width="36" height="36">
+          <span class="assist-class-name">
+            <span class="name">{{name}}</span>
+            <span class="level">{{level}}</span>
+          </span>
+          <span class="assist-status {{status}}">
+            {{#if (eq status "ready")}}<i class="fas fa-check" aria-hidden="true"></i>{{else if (eq status "conflicts")}}<i class="fas fa-circle-exclamation" aria-hidden="true"></i>{{/if}}
+            {{statusLabel}}
+          </span>
+        </button>
+      {{/each}}
+    </nav>
+  {{/if}}
+
+  {{#if heading}}
+    <header class="assist-heading">
+      <h2>{{heading.title}}</h2>
+      <p>{{heading.hint}}</p>
+    </header>
+  {{/if}}
+
+  {{#if step}}
+    <div class="assist-toolbar">
+      <label class="assist-search">
+        <i class="fas fa-magnifying-glass" aria-hidden="true"></i>
+        <input type="search" placeholder="{{localize 'SPELLBOOK.Assist.Search'}}" aria-label="{{localize 'SPELLBOOK.Assist.Search'}}" value="{{query}}">
+      </label>
+      {{#if (eq step.id "swap")}}
+        <span class="assist-counter">{{step.countLabel}}</span>
+      {{else}}
+        <span class="assist-meter">
+          <span class="assist-counter">{{picked}} / {{step.count}}</span>
+          <span class="assist-meter-bar" aria-hidden="true">{{#each step.meter}}<i class="{{#if this}}filled{{/if}}"></i>{{/each}}</span>
+        </span>
+      {{/if}}
+    </div>
+  {{/if}}
+
+  <section class="assist-body" data-step="{{#if step}}{{step.id}}{{else}}review{{/if}}">
+    {{#if step}}
+      {{#each sections}}
+        <div class="spell-level {{#if collapsed}}collapsed{{/if}}" data-level="{{id}}">
+          <h3 class="spell-level-heading" data-action="toggleLevel" data-level="{{id}}">
+            <i class="fas fa-caret-{{#if collapsed}}right{{else}}down{{/if}} collapse-indicator" aria-hidden="true"></i>
+            {{label}}
+          </h3>
+          <ul class="spell-list">
+            {{#each rows}}
+              <li class="spell-item assist-row {{list}} {{#if picked}}picked{{/if}} {{#if locked}}max-prepared{{/if}}" data-action="pick" data-uuid="{{uuid}}" data-list="{{list}}" data-name="{{name}}">
+                {{> assistSpell}}
+                <div class="spell-preparation">
+                  <span class="sb-checkbox {{#if picked}}checked{{/if}} {{#if locked}}disabled{{/if}}" role="checkbox" aria-checked="{{#if picked}}true{{else}}false{{/if}}" aria-label="{{name}}"><span class="sb-check-mark" aria-hidden="true"></span></span>
+                </div>
+              </li>
+            {{/each}}
+          </ul>
+        </div>
+      {{else}}
+        <p class="assist-empty">{{#if @root.noList}}{{@root.noList}}{{else}}{{localize "SPELLBOOK.Assist.NoCandidates"}}{{/if}}</p>
+      {{/each}}
+    {{else if empty}}
+      <p class="assist-empty">{{localize "SPELLBOOK.Assist.NothingToDo"}}</p>
+    {{else}}
+      {{#with review}}
+        <div class="assist-review" data-class-id="{{classId}}">
+          {{#each general}}
+            <div class="assist-callout"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i><span>{{this}}</span></div>
+          {{/each}}
+          {{#each groups}}
+            <div class="spell-level" data-level="{{id}}">
+              <h3 class="spell-level-heading"><i class="fas fa-caret-down collapse-indicator" aria-hidden="true"></i>{{label}}</h3>
+              <ul class="spell-list">
+                {{#each rows}}
+                  <li class="spell-item assist-change {{change}} {{#if issue}}conflict{{/if}}" data-uuid="{{uuid}}">
+                    {{> assistSpell issue=issue}}
+                    <span class="assist-change-label">{{changeLabel}}</span>
+                    {{#if fixStep}}<button type="button" class="assist-fix" data-action="fix" data-class-id="{{../../classId}}" data-step-id="{{fixStep}}">{{localize "SPELLBOOK.Assist.Fix"}}</button>{{/if}}
+                  </li>
+                {{/each}}
+              </ul>
+            </div>
+          {{/each}}
+          {{#if unchanged}}<p class="assist-empty">{{localize "SPELLBOOK.Assist.NoChanges"}}</p>{{/if}}
+        </div>
+      {{/with}}
+    {{/if}}
+  </section>
+
+  {{#if swapPairs.length}}
+    <div class="assist-pairs">
+      {{#each swapPairs}}
+        <span class="assist-pair"><span class="out">{{out}}</span><i class="fas fa-arrow-right" aria-hidden="true"></i><span class="in">{{in}}</span></span>
+      {{/each}}
+    </div>
+  {{/if}}
+
+  <footer class="assist-footer">
+    {{#unless empty}}
+      <span class="assist-dots" aria-hidden="true">{{#each dots}}<i class="{{#if active}}active{{/if}} {{#if done}}done{{/if}}"></i>{{/each}}</span>
+    {{/unless}}
+    {{#unless isFirst}}
+      <button type="button" data-action="back"><i class="fas fa-arrow-left"></i> {{localize "ATLAS.Common.Back"}}</button>
+    {{/unless}}
+    {{#if isReview}}
+      {{#unless empty}}
+        <button type="button" data-action="openBook"><i class="fas fa-book-open"></i> {{localize "SPELLBOOK.Assist.OpenBook"}}</button>
+        <button type="button" class="assist-primary {{#if blocked}}blocked{{else}}ready{{/if}}" data-action="confirm" {{disabled blocked}}>
+          <i class="fas {{#if blocked}}fa-circle-exclamation{{else}}fa-check{{/if}}"></i> {{confirmLabel}}
+        </button>
+      {{/unless}}
+    {{else}}
+      <button type="button" class="assist-primary {{#if stepDone}}ready{{/if}}" data-action="next">{{nextLabel}} <i class="fas fa-arrow-right"></i></button>
+    {{/if}}
+  </footer>
+</div>
+
+{{#*inline "assistSpell"}}
+  <div class="spell-name">
+    {{{icon}}}
+    <div class="name-stacked">
+      <span class="title"><span class="spell-title-text">{{name}}</span></span>
+      <span class="subtitle">{{{details}}}</span>
+      {{#if issue}}<span class="assist-issue">{{issue}}</span>{{/if}}
+    </div>
+  </div>
+{{/inline}}

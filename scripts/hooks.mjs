@@ -1,15 +1,23 @@
-import { SpellBook, SpellListManager } from './apps/_module.mjs';
-import { HOOKS, MODULE, PACK, SETTINGS } from './constants.mjs';
+import { onAssistAdvancement, promptPendingAssist, SpellBook, SpellListManager } from './apps/_module.mjs';
+import { HOOKS, MODULE, PACK, SETTINGS, SWAP_MODES } from './constants.mjs';
 import { ensureUserSpellDataPages, invalidateTargetUserCache, invalidateUserSpellDataCache } from './data/_module.mjs';
 import { initializePeddler, onRenderScrollPurchase, onSpellLearned, onTidy5eGroupSheetRender, onTidy5eQuadroneRender, onTidy5eRender, registerDowntimeNote } from './integrations/_module.mjs';
-import { SpellDataManager } from './managers/_module.mjs';
-import { onAdvancementComplete, onRenderSpellcastingNotice, onSpellcastingActorCreate, onSpellcastingItemCreate } from './managers/spellcasting-notice.mjs';
+import { SpellDataManager, SpellManager } from './managers/_module.mjs';
+import {
+  onAdvancementComplete,
+  onRenderSpellcastingNotice,
+  onSpellcastingActorCreate,
+  onSpellcastingActorDelete,
+  onSpellcastingItemCreate,
+  onSpellcastingRulesUpdate
+} from './managers/spellcasting-notice.mjs';
 import { DescriptionInjector } from './ui/_module.mjs';
-import { invalidateActorCaches, onActorSheetRender, onCompendiumDirectoryRender, onGroupActorRender, onRestCompleted, onUpdateActor } from './utils/_module.mjs';
+import { invalidateActorCaches, onActorSheetRender, onCompendiumDirectoryRender, onGroupActorRender, onRenderPrepApproval, onRestCompleted, onUpdateActor } from './utils/_module.mjs';
 
 /** Register all hooks for the Spell Book module. */
 export function registerHooks() {
   Hooks.on('renderActorSheetV2', onActorSheetRender);
+  Hooks.on('renderActorSheetV2', (_app, _element, data) => data.actor && promptPendingAssist(data.actor));
   Hooks.on('renderGroupActorSheet', onGroupActorRender);
   Hooks.on('renderCompendiumDirectory', onCompendiumDirectoryRender);
   Hooks.on('dnd5e.restCompleted', onRestCompleted);
@@ -34,8 +42,15 @@ export function registerHooks() {
   Hooks.on('createItem', onSpellcastingItemCreate);
   Hooks.on('createActor', onSpellcastingActorCreate);
   Hooks.on('createUser', ensureUserSpellDataPages);
-  Hooks.on('updateItem', (item, changes) => {
-    if (item.actor && (item.type === 'class' || item.type === 'subclass') && changes.system?.levels !== undefined) invalidateActorCaches(item.actor);
+  Hooks.on('preUpdateItem', (item, changes, options) => {
+    if (item.type === 'class' && changes.system?.levels !== undefined) options.spellBookPreviousLevel = item.system.levels;
+  });
+  Hooks.on('updateItem', (item, changes, options, userId) => {
+    if (!item.actor || (item.type !== 'class' && item.type !== 'subclass') || changes.system?.levels === undefined) return;
+    invalidateActorCaches(item.actor);
+    if (item.type === 'class' && userId === game.user.id) {
+      SpellManager.creditAllowance(item.actor, item.identifier, SWAP_MODES.LEVEL_UP, { level: item.system.levels, previousLevel: options.spellBookPreviousLevel });
+    }
   });
   Hooks.on('createItem', (item) => {
     if (item.actor && item.effects.size) invalidateActorCaches(item.actor);
@@ -51,8 +66,12 @@ export function registerHooks() {
   Hooks.on('updateActiveEffect', invalidateFromEffect);
   Hooks.on('deleteActiveEffect', invalidateFromEffect);
   Hooks.on('dnd5e.advancementManagerComplete', onAdvancementComplete);
+  Hooks.on('dnd5e.advancementManagerComplete', onAssistAdvancement);
   Hooks.on('renderChatMessageHTML', onRenderSpellcastingNotice);
+  Hooks.on('renderChatMessageHTML', onRenderPrepApproval);
   Hooks.on('updateActor', onUpdateActor);
+  Hooks.on('updateActor', onSpellcastingRulesUpdate);
+  Hooks.on('deleteActor', onSpellcastingActorDelete);
   Hooks.on('updateActor', (actor, changes) => {
     if ('ownership' in changes) invalidateTargetUserCache(actor.id);
   });

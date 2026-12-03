@@ -14,7 +14,7 @@ export class SynergyAnalysis extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   /** @override */
-  static PARTS = { main: { template: TEMPLATES.DIALOGS.SYNERGY_ANALYSIS } };
+  static PARTS = { main: { template: TEMPLATES.DIALOGS.SYNERGY_ANALYSIS, scrollable: ['.analysis-content', '.duplicate-list'] } };
 
   /**
    * @param {object} synergyData - Pre-computed synergy analysis from PartyMode

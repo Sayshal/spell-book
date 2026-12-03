@@ -1,7 +1,7 @@
 import { FLAGS, HOOKS, MODULE, TEMPLATES } from '../constants.mjs';
-import { buildClassSpellKey } from '../data/class-spell-key.mjs';
 import { Loadouts, SpellManager } from '../managers/_module.mjs';
 import { detachedRenderOptions } from '../ui/_module.mjs';
+import { pruneStaleLoadout } from '../utils/stale-spells.mjs';
 const { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 /** Dialog for managing spell loadouts (save/apply/overwrite/delete). */
@@ -22,7 +22,7 @@ export class LoadoutSelector extends HandlebarsApplicationMixin(ApplicationV2) {
   };
 
   /** @override */
-  static PARTS = { form: { template: TEMPLATES.DIALOGS.LOADOUT_SELECTOR } };
+  static PARTS = { form: { template: TEMPLATES.DIALOGS.LOADOUT_SELECTOR, scrollable: ['.loadout-list'] } };
 
   /**
    * @param {object} options - Options including actor and classIdentifier
@@ -88,35 +88,25 @@ export class LoadoutSelector extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   /**
-   * Apply a list of spell UUIDs as the new prepared set for a class.
+   * Apply a list of spell UUIDs as the new prepared set for a class, through the referee's save gate.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
    * @param {string[]} loadoutUuids - UUIDs to mark prepared
    * @param {object} [loadout] - The loadout being applied, for hook identity
+   * @param {object} [options] - Save options
+   * @param {boolean} [options.override] - Save even when the referee objects
+   * @returns {Promise<object>} The save outcome: `{blocked, receipt}` or `{changes, receipt}`
    */
-  static async applySpellConfiguration(actor, classIdentifier, loadoutUuids, loadout = null) {
-    const flag = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
-    const currentKeys = Array.isArray(flag) ? [] : flag[classIdentifier] || [];
-    const current = new Set(currentKeys.map((k) => k.split(':').slice(1).join(':')));
-    const target = new Set(loadoutUuids);
-    const allUuids = new Set([...current, ...target]);
-    const classSpellData = {};
-    for (const uuid of allUuids) {
-      const spell = fromUuidSync(uuid);
-      if (!spell) continue;
-      const key = buildClassSpellKey(classIdentifier, uuid);
-      classSpellData[key] = {
-        uuid,
-        isPrepared: target.has(uuid),
-        wasPrepared: current.has(uuid),
-        spellLevel: spell.system?.level ?? 0,
-        name: spell.name || '',
-        isRitual: spell.system?.components?.ritual ?? false
-      };
+  static async applySpellConfiguration(actor, classIdentifier, loadoutUuids, loadout = null, { override = false } = {}) {
+    loadoutUuids = await pruneStaleLoadout(actor, classIdentifier, loadoutUuids);
+    const result = await SpellManager.savePreparedUuids(actor, classIdentifier, loadoutUuids, { override });
+    if (result.blocked) {
+      SpellManager.notifyBlocked(result.receipt);
+      return result;
     }
-    await SpellManager.saveClassSpecificPreparedSpells(actor, classIdentifier, classSpellData);
     ATLAS.log(3, `Applied loadout to ${actor.name}`, { classIdentifier, loadoutName: loadout?.name ?? null, spellCount: loadoutUuids.length });
     Hooks.callAll(HOOKS.LOADOUT_APPLIED, { actor, classIdentifier, spellUuids: loadoutUuids, loadoutId: loadout?.id ?? null, loadoutName: loadout?.name ?? null });
+    return result;
   }
 
   /**
@@ -195,7 +185,8 @@ export class LoadoutSelector extends HandlebarsApplicationMixin(ApplicationV2) {
     if (!loadoutId) return;
     const loadout = Loadouts.getLoadout(this.actor, loadoutId);
     if (!loadout?.spellConfiguration) return;
-    await LoadoutSelector.applySpellConfiguration(this.actor, this.classIdentifier, loadout.spellConfiguration, loadout);
+    const result = await LoadoutSelector.applySpellConfiguration(this.actor, this.classIdentifier, loadout.spellConfiguration, loadout, { override: game.user.isGM });
+    if (result.blocked) return;
     await this.parentApp?.refreshClassTab?.(this.classIdentifier);
     this.close();
   }

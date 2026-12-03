@@ -458,7 +458,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
       this.availableLists = await findAllSpellLists();
       this.classFolderCache = await this.#buildClassFolderCache();
       for (const list of this.availableLists) {
-        list.isSubclass = list.document?.system?.type === 'subclass';
+        list.isSubclass = list.system?.type === 'subclass';
         list.icon = list.isSubclass ? 'fas fa-shield' : 'fas fa-book';
       }
       this.availableLists.sort((a, b) => a.name.localeCompare(b.name));
@@ -479,7 +479,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
   async _refreshLists() {
     this.availableLists = await findAllSpellLists();
     for (const list of this.availableLists) {
-      list.isSubclass = list.document?.system?.type === 'subclass';
+      list.isSubclass = list.system?.type === 'subclass';
       list.icon = list.isSubclass ? 'fas fa-shield' : 'fas fa-book';
     }
     this.availableLists.sort((a, b) => a.name.localeCompare(b.name));

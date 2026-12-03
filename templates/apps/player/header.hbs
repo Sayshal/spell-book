@@ -1,6 +1,11 @@
 <header class="spell-book-header">
   <img src="modules/spell-book/assets/icon_colored.png" class="header-icon" alt="" width="20" height="20">
   <span class="header-title">{{actor.name}}</span>
+  {{#if assist}}
+    <button type="button" class="assist-badge" data-action="openAssist">
+      <i class="fas fa-wand-sparkles" aria-hidden="true"></i> {{assist.label}}
+    </button>
+  {{/if}}
   {{#if isGM}}
     <button type="button" class="detach-btn" data-action="openManager"
       data-tooltip="{{localize 'SPELLBOOK.UI.OpenManager'}}">

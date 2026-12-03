@@ -125,6 +125,7 @@ export class SpellDataManager {
   /** Invalidate all cached spell data for every actor (e.g. when spell list definitions change). */
   static invalidateAllCaches() {
     this.#cache = new WeakMap();
+    RuleSet.invalidateAllCaches();
     ATLAS.log(3, 'SpellDataManager: all caches invalidated');
   }
 

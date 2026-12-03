@@ -416,22 +416,18 @@ export function isSourceHiddenSpellList(spells, exempt = false) {
 export async function findAllSpellLists() {
   const lists = [];
   const packs = Array.from(game.packs).filter((p) => p.metadata.type === 'JournalEntry');
-  for (const pack of packs) {
-    if (pack.metadata.id === PACK.SPELLS) continue;
-    await harvestPackLists(pack, lists, false);
-  }
-  const customPack = game.packs.get(PACK.SPELLS);
-  if (customPack) await harvestPackLists(customPack, lists, true);
+  const pagesByPack = await Promise.all(packs.map((pack) => getSpellListPages(pack)));
+  const customIndex = packs.findIndex((pack) => pack.metadata.id === PACK.SPELLS);
+  for (const [i, pack] of packs.entries()) if (i !== customIndex) harvestPackLists(pack, pagesByPack[i], lists, false);
+  if (customIndex >= 0) harvestPackLists(packs[customIndex], pagesByPack[customIndex], lists, true);
   const customMappings = game.settings.get(MODULE.ID, SETTINGS.CUSTOM_SPELL_LIST_MAPPINGS) || {};
   for (const list of lists) {
-    const doc = list.document;
-    if (doc?.system?.identifier && !list.identifier) list.identifier = doc.system.identifier;
     const duplicateUuid = customMappings[list.uuid];
     if (duplicateUuid) {
       const dup = await fromUuid(duplicateUuid);
       if (dup) list.name = getSpellListName(dup);
     }
-    const actorId = doc?.flags?.[MODULE.ID]?.actorId;
+    const actorId = list.flags?.[MODULE.ID]?.actorId;
     if (!actorId) continue;
     const actor = game.actors.get(actorId);
     if (actor || list.isGranted) {
@@ -447,33 +443,32 @@ export async function findAllSpellLists() {
 }
 
 /**
- * Harvest spell-list pages from a single journal pack into an accumulator.
- * @param {object} pack - The pack to harvest
+ * Add a pack's spell-list pages to an accumulator.
+ * @param {object} pack - The pack the pages came from
+ * @param {object[]} pages - Page index entries from getSpellListPages
  * @param {object[]} lists - Accumulator array to push into
  * @param {boolean} isCustomPack - Whether this is the module's custom pack
  */
-async function harvestPackLists(pack, lists, isCustomPack) {
+function harvestPackLists(pack, pages, lists, isCustomPack) {
   let topLevelFolder = null;
   if (!isCustomPack && pack.folder) topLevelFolder = pack.folder.depth !== 1 ? (pack.folder.getParentFolders?.().at(-1)?.name ?? pack.folder.name) : pack.folder.name;
-  const journals = isCustomPack ? await pack.getDocuments() : await getJournalDocumentsFromPack(pack);
-  const pages = journals.flatMap((journal) => journal.pages.filter((page) => page.type === 'spells'));
   for (const page of pages) {
     const flags = page.flags?.[MODULE.ID] || {};
     const kindLabel = KIND_SOURCE_LABELS[flags[FLAGS.KIND]];
     lists.push({
       uuid: page.uuid,
       name: getSpellListName(page),
-      journal: page.parent.name,
+      journal: page.journalName,
       pack: kindLabel ? _loc(kindLabel) : topLevelFolder || pack.metadata.label,
       packageName: pack.metadata.packageName,
       system: page.system,
-      spellCount: page.system.spells?.size,
-      identifier: page.system.identifier,
+      spellCount: page.system?.spells?.length ?? 0,
+      identifier: page.system?.identifier,
       isCustom: flags[FLAGS.KIND] === LIST_KINDS.CUSTOM,
       isGranted: flags[FLAGS.KIND] === LIST_KINDS.GRANTED,
       isMerged: flags[FLAGS.KIND] === LIST_KINDS.MERGED,
       isModified: flags[FLAGS.KIND] === LIST_KINDS.DUPLICATE,
-      document: page
+      flags: page.flags
     });
   }
 }
@@ -493,37 +488,22 @@ export function getSpellListName(page) {
   return dnd5e.registry[NAME_REGISTRIES[page.system?.type]]?.get(page.system?.identifier)?.name ?? page.name;
 }
 
+/** @type {string[]} Page fields a pack index carries for spell-list discovery */
+const SPELL_PAGE_FIELDS = ['pages.name', 'pages.type', `pages.flags.${MODULE.ID}`, 'pages.system.type', 'pages.system.identifier', 'pages.system.spells'];
+
 /**
- * Load journal documents from a compendium pack with Babele compatibility.
- * @param {object} pack - The compendium pack to load from
- * @returns {Promise<object[]>} Array of journal documents
+ * Spell-list pages in a pack, read from its index without loading journal documents.
+ * @param {object} pack - JournalEntry compendium pack
+ * @returns {Promise<object[]>} Page index entries with uuid and journalName added
  */
-export async function getJournalDocumentsFromPack(pack) {
-  if (game.modules.get('babele')?.active) {
-    try {
-      return await pack.getDocuments();
-    } catch (err) {
-      ATLAS.log(1, `Error loading documents from pack "${pack.collection}"`, err);
-      return [];
-    }
-  }
+export async function getSpellListPages(pack) {
   try {
-    const index = await pack.getIndex({ fields: ['name', 'pages.type'] });
-    const journals = [];
-    for (const journalData of index) {
-      const pages = Array.isArray(journalData.pages) ? journalData.pages : null;
-      const hasSpellPages = pages ? pages.some((page) => page.type === 'spells') : true;
-      if (!hasSpellPages) continue;
-      try {
-        const journal = await pack.getDocument(journalData._id);
-        journals.push(journal);
-      } catch (err) {
-        ATLAS.log(2, `Error loading journal "${journalData.name}" from pack "${pack.collection}"`, err);
-      }
-    }
-    return journals;
-  } catch (err) {
-    ATLAS.log(1, `Error indexing pack "${pack.collection}"`, err);
+    const index = await pack.getIndex({ fields: SPELL_PAGE_FIELDS });
+    return Array.from(index).flatMap((journal) =>
+      (journal.pages ?? []).filter((page) => page.type === 'spells').map((page) => ({ ...page, uuid: `${journal.uuid}.JournalEntryPage.${page._id}`, journalName: journal.name }))
+    );
+  } catch (error) {
+    ATLAS.log(2, `Error indexing pack "${pack.collection}"`, error);
     return [];
   }
 }

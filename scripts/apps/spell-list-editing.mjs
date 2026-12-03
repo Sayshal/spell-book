@@ -187,7 +187,7 @@ export class EditingController {
    */
   static #isDuplicateName(app, name) {
     const lower = name.toLowerCase();
-    return app.availableLists.some((l) => l.document.flags[MODULE.ID]?.kind && l.uuid !== app.selectedList.uuid && l.name.toLowerCase() === lower);
+    return app.availableLists.some((l) => l.flags?.[MODULE.ID]?.kind && l.uuid !== app.selectedList.uuid && l.name.toLowerCase() === lower);
   }
 
   /**

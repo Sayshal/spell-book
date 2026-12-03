@@ -1,5 +1,5 @@
-import { PartyCoordinator, SpellBook, SpellListManager } from '../apps/_module.mjs';
-import { ASSETS, FLAGS, MODULE, SETTINGS, SWAP_MODES, TEMPLATES } from '../constants.mjs';
+import { LevelUpAssist, PartyCoordinator, SpellBook, SpellListManager } from '../apps/_module.mjs';
+import { ASSETS, MODULE, SETTINGS, SWAP_MODES, TEMPLATES } from '../constants.mjs';
 import { PartyMode, SpellManager } from '../managers/_module.mjs';
 const { DialogV2 } = foundry.applications.api;
 const { renderTemplate } = foundry.applications.handlebars;
@@ -107,30 +107,36 @@ export function createPartyButton({ groupActor, partyActors, className }) {
 }
 
 /**
- * Prompt the user to open the spell book for long-rest swaps, or notify silently when the prompt is disabled.
+ * Prompt to open the Spell Book after a rest credited swaps.
  * @param {object} actor - The resting actor
- * @param {{ cantripSwapping: Array<{identifier:string,name:string}>, spellSwapping: Array<{identifier:string,name:string}> }} longRestClasses - Classes needing swaps
+ * @param {boolean} longRest - Whether the rest was a long rest
+ * @param {Array<{name: string, line: string}>} lines - One budget line per class
+ * @param {string[]} assistClasses - Classes the rest Assist button opens
+ * @param {number} swaps - Swaps those classes can make
  * @returns {Promise<void>}
  */
-async function promptLongRestSwap(actor, longRestClasses) {
+async function promptRestSwap(actor, longRest, lines, assistClasses, swaps) {
   if (game.settings.get(MODULE.ID, SETTINGS.DISABLE_LONG_REST_SWAP_PROMPT)) {
-    const names = [...new Set([...longRestClasses.cantripSwapping, ...longRestClasses.spellSwapping].map((c) => c.name))];
-    ui.notifications.info(_loc('SPELLBOOK.LongRest.SwapAvailableNotification', { name: actor.name, classes: names.join(', ') }));
+    ui.notifications.info(_loc('SPELLBOOK.LongRest.SwapAvailableNotification', { name: actor.name, classes: lines.map((l) => l.name).join(', ') }));
     return;
   }
-  const content = await renderTemplate(TEMPLATES.DIALOGS.LONG_REST_SWAP, { longRestClasses });
+  const rest = longRest ? 'LongRest' : 'ShortRest';
+  const content = await renderTemplate(TEMPLATES.DIALOGS.LONG_REST_SWAP, { intro: `SPELLBOOK.${rest}.SwapPromptIntro`, lines });
+  const assistLabel = _loc(`SPELLBOOK.Assist.RestButton.${game.i18n.pluralRules.select(swaps)}`, { count: swaps });
   const result = await DialogV2.wait({
-    classes: ['spell-book'],
+    classes: ['spell-book', 'assist-prompt'],
     content,
-    window: { icon: 'fas fa-bed', title: 'SPELLBOOK.LongRest.SwapTitle', resizable: false },
+    window: { icon: 'fas fa-bed', title: `SPELLBOOK.${rest}.SwapTitle`, resizable: false },
     position: { width: 450, height: 'auto' },
     buttons: [
+      ...(assistClasses.length ? [{ icon: 'fas fa-wand-sparkles', label: assistLabel, action: 'assist' }] : []),
       { icon: 'fas fa-book', label: 'ATLAS.Common.OpenSpellBook', action: 'confirm' },
       { icon: 'fas fa-times', label: 'SPELLBOOK.LongRest.SwapCancel', action: 'cancel' }
     ],
     default: 'cancel',
     rejectClose: false
   });
+  if (result === 'assist') LevelUpAssist.open(actor, assistClasses, 'rest');
   if (result !== 'confirm') return;
   await SpellManager.handleSpellbookOpen(actor);
   new SpellBook({ actor }).render({ force: true });
@@ -198,34 +204,25 @@ export function onCompendiumDirectoryRender(app) {
 }
 
 /**
- * Handle the `dnd5e.restCompleted` hook.
+ * Credit every class's swap allowance after a rest.
  * @param {object} actor - The resting actor
  * @param {object} result - The rest result
- * @param {object} _config - The rest configuration
  * @returns {Promise<void>}
  */
-export async function onRestCompleted(actor, result, _config) {
-  if (!result.longRest) return;
-  const classRules = actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES) || {};
-  const longRestClasses = { cantripSwapping: [], spellSwapping: [] };
-  let hasAnyLongRestMechanics = false;
-  for (const [classIdentifier, rules] of Object.entries(classRules)) {
-    const needsSpellSwap = rules.spellSwapping === SWAP_MODES.LONG_REST;
-    const needsCantripSwap = rules.cantripSwapping === SWAP_MODES.LONG_REST;
-    if (!needsSpellSwap && !needsCantripSwap) continue;
-    hasAnyLongRestMechanics = true;
-    const classData = actor.spellcastingClasses?.[classIdentifier];
-    const className = actor.items.get(classData?.id)?.name || classIdentifier;
-    if (needsCantripSwap) longRestClasses.cantripSwapping.push({ identifier: classIdentifier, name: className });
-    if (needsSpellSwap) {
-      longRestClasses.spellSwapping.push({ identifier: classIdentifier, name: className });
-      const swapTracking = actor.getFlag(MODULE.ID, FLAGS.SWAP_TRACKING) || {};
-      if (!swapTracking[classIdentifier]) swapTracking[classIdentifier] = {};
-      swapTracking[classIdentifier].longRest = true;
-      await actor.setFlag(MODULE.ID, FLAGS.SWAP_TRACKING, swapTracking);
-    }
+export async function onRestCompleted(actor, result) {
+  const trigger = result.longRest ? SWAP_MODES.LONG_REST : SWAP_MODES.SHORT_REST;
+  const restId = foundry.utils.randomID();
+  const lines = [];
+  const assistClasses = [];
+  let swaps = 0;
+  for (const [classId, classData] of Object.entries(actor.spellcastingClasses ?? {})) {
+    const allowance = await SpellManager.creditAllowance(actor, classId, trigger, { restId });
+    if (!allowance) continue;
+    const parts = [SpellManager.describeBudget(SpellManager.budgetOf(allowance.spell), 'Spells'), SpellManager.describeBudget(SpellManager.budgetOf(allowance.cantrip), 'Cantrips')].filter(Boolean);
+    if (parts.length) lines.push({ name: classData.name, line: _loc('SPELLBOOK.LongRest.SwapLine', { className: classData.name, budget: parts.join(', ') }) });
+    const classSwaps = LevelUpAssist.restSwaps(actor, classId);
+    if (classSwaps > 0) assistClasses.push(classId);
+    swaps += classSwaps;
   }
-  if (!hasAnyLongRestMechanics) return;
-  await actor.setFlag(MODULE.ID, FLAGS.LONG_REST_COMPLETED, true);
-  await promptLongRestSwap(actor, longRestClasses);
+  if (lines.length && actor.isOwner) await promptRestSwap(actor, result.longRest, lines, assistClasses, swaps);
 }

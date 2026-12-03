@@ -1,5 +1,4 @@
-import { CLASS_IDENTIFIERS, FLAGS, MODULE, SOURCE_PREFIXES, SPELL_MODE, SWAP_MODES } from '../constants.mjs';
-import { RuleSet } from './rule-set.mjs';
+import { CLASS_IDENTIFIERS, FLAGS, MODULE, SOURCE_PREFIXES, SPELL_MODE } from '../constants.mjs';
 
 /** Manages spellcasting class detection, configuration, and identifier resolution. */
 export class ClassManager {
@@ -122,22 +121,6 @@ export class ClassManager {
   }
 
   /**
-   * Determine spell swapping rules for a class. Delegates to RuleSet.
-   * @param {object} actor - The actor document
-   * @param {string} classIdentifier - The class identifier
-   * @returns {object} { canSwapCantrips, cantripSwapMode, canSwapSpells, spellSwapMode }
-   */
-  static getClassSwapRules(actor, classIdentifier) {
-    const classRules = RuleSet.getClassRules(actor, classIdentifier);
-    return {
-      canSwapCantrips: classRules.cantripSwapping !== SWAP_MODES.NONE,
-      cantripSwapMode: classRules.cantripSwapping || SWAP_MODES.NONE,
-      canSwapSpells: classRules.spellSwapping !== SWAP_MODES.NONE,
-      spellSwapMode: classRules.spellSwapping || SWAP_MODES.NONE
-    };
-  }
-
-  /**
    * Get the class identifier for a spell.
    * @param {object} spell - Spell document or plain clone
    * @returns {string} The class identifier or empty string
@@ -159,49 +142,6 @@ export class ClassManager {
     this.#classCache.delete(actor);
     this.#wizardCache.delete(actor);
     ATLAS.log(3, 'ClassManager cache invalidated', { actorName: actor.name });
-  }
-
-  /**
-   * Remove flags for classes no longer present on an actor.
-   * @param {object} actor - The actor document
-   * @param {string[]} currentClassIds - Currently valid class identifiers
-   */
-  static async cleanupStaleFlags(actor, currentClassIds) {
-    const actorFlags = actor.flags?.[MODULE.ID] || {};
-    const classRules = actorFlags[FLAGS.CLASS_RULES] || {};
-    const validClassRules = {};
-    for (const [classId, rules] of Object.entries(classRules)) if (currentClassIds.includes(classId)) validClassRules[classId] = rules;
-    if (Object.keys(validClassRules).length !== Object.keys(classRules).length) {
-      await actor.unsetFlag(MODULE.ID, FLAGS.CLASS_RULES);
-      await actor.setFlag(MODULE.ID, FLAGS.CLASS_RULES, validClassRules);
-    }
-    const preparedByClass = actorFlags[FLAGS.PREPARED_SPELLS_BY_CLASS] || {};
-    const validPrepared = {};
-    for (const [classId, spells] of Object.entries(preparedByClass)) if (currentClassIds.includes(classId)) validPrepared[classId] = spells;
-    if (Object.keys(validPrepared).length !== Object.keys(preparedByClass).length) {
-      await actor.unsetFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS);
-      await actor.setFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS, validPrepared);
-    }
-    const cantripTracking = actorFlags[FLAGS.CANTRIP_SWAP_TRACKING] || {};
-    const validCantrip = {};
-    for (const [classId, tracking] of Object.entries(cantripTracking)) if (currentClassIds.includes(classId)) validCantrip[classId] = tracking;
-    if (Object.keys(validCantrip).length !== Object.keys(cantripTracking).length) {
-      await actor.unsetFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING);
-      await actor.setFlag(MODULE.ID, FLAGS.CANTRIP_SWAP_TRACKING, validCantrip);
-    }
-    const swapTracking = actorFlags[FLAGS.SWAP_TRACKING] || {};
-    const validSwap = {};
-    for (const [classId, tracking] of Object.entries(swapTracking)) if (currentClassIds.includes(classId)) validSwap[classId] = tracking;
-    if (Object.keys(validSwap).length !== Object.keys(swapTracking).length) {
-      await actor.unsetFlag(MODULE.ID, FLAGS.SWAP_TRACKING);
-      await actor.setFlag(MODULE.ID, FLAGS.SWAP_TRACKING, validSwap);
-    }
-    const wizardFlags = Object.keys(actorFlags).filter((key) => key.startsWith(`${FLAGS.WIZARD_COPIED_SPELLS}_`) || key.startsWith(`${FLAGS.WIZARD_RITUAL_CASTING}_`));
-    for (const flagKey of wizardFlags) {
-      const classId = flagKey.substring(flagKey.lastIndexOf('_') + 1);
-      if (!currentClassIds.includes(classId)) await actor.unsetFlag(MODULE.ID, flagKey);
-    }
-    ATLAS.log(3, 'Stale flags cleanup completed', { actorName: actor.name });
   }
 
   /**

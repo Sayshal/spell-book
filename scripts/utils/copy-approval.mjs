@@ -28,14 +28,19 @@ export async function requestCopyApproval(actor, classId, spellUuid, cost, minut
 
 /**
  * Whisper the requesting player the outcome of their request.
+ * @param {object} actor - The requesting actor
  * @param {object} request - The stored request
  * @param {string} spellName - Name of the requested spell
  * @param {boolean} approved - Whether the copy was approved
  * @returns {Promise<void>}
  */
-async function notifyRequester(request, spellName, approved) {
-  const content = `<p>${_loc(approved ? 'SPELLBOOK.Approval.Approved' : 'SPELLBOOK.Approval.Denied', { spell: spellName })}</p>`;
-  await ChatMessage.create({ content, whisper: [request.userId], flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.COPY_APPROVAL } } });
+async function notifyRequester(actor, request, spellName, approved) {
+  const header = await renderTemplate(TEMPLATES.COMPONENTS.CARD_HEADER, { icon: approved ? 'fa-check' : 'fa-xmark', title: _loc('SPELLBOOK.Approval.ResultTitle'), subtitle: spellName });
+  const content = `<div class="spell-book-chat-message sb-card">
+    ${header}
+    <div class="sb-card-body"><p>${_loc(approved ? 'SPELLBOOK.Approval.Approved' : 'SPELLBOOK.Approval.Denied', { spell: spellName })}</p></div>
+  </div>`;
+  await ChatMessage.create({ content, speaker: ChatMessage.getSpeaker({ actor }), whisper: [request.userId], flags: { [MODULE.ID]: { [FLAGS.MESSAGE_TYPE]: MESSAGE_TYPES.COPY_APPROVAL } } });
 }
 
 /**
@@ -74,13 +79,13 @@ async function resolveRequest(actor) {
     if (result !== 'approve' && result !== 'skip') {
       ATLAS.log(3, `Spell copy request for ${actor.name} denied`, { spell: spell.name });
       await actor.unsetFlag(MODULE.ID, FLAGS.PENDING_SPELL_COPY);
-      await notifyRequester(request, spell.name, false);
+      await notifyRequester(actor, request, spell.name, false);
       return;
     }
     const learned = await WizardBook.copySpell(actor, request.classId, request.spellUuid, request.cost, request.minutes);
     if (learned && result === 'approve' && request.minutes > 0) await game.time.advance(request.minutes * 60);
     await actor.unsetFlag(MODULE.ID, FLAGS.PENDING_SPELL_COPY);
-    await notifyRequester(request, spell.name, learned);
+    await notifyRequester(actor, request, spell.name, learned);
     ATLAS.log(3, `Spell copy request for ${actor.name} resolved`, { spell: spell.name, result, learned });
   } catch (error) {
     ATLAS.log(1, `Spell copy approval failed for ${actor.name}; clearing the pending request`, error);
@@ -104,9 +109,16 @@ export function onUpdateActor(actor, changes, _options, userId) {
     if (ATLAS.isPrimaryGM) resolveRequest(actor);
     return;
   }
+  if (FLAGS.PREP_ALLOWANCE in flagChanges) {
+    const app = foundry.applications.instances.get('player-spell-book');
+    if (app?.actor === actor) app.render({ parts: ['header'] });
+  }
   if (userId === game.userId || !actor.isOwner) return;
-  if (!Object.keys(flagChanges).some((key) => key.startsWith(FLAGS.WIZARD_COPIED_SPELLS))) return;
-  WizardBook.invalidateCache(actor);
+  const keys = Object.keys(flagChanges);
+  const copied = keys.some((key) => key.startsWith(FLAGS.WIZARD_COPIED_SPELLS));
+  const prepared = keys.some((key) => key.startsWith(FLAGS.PREPARED_SPELLS_BY_CLASS) || key.startsWith(FLAGS.PREP_ALLOWANCE));
+  if (!copied && !prepared) return;
+  if (copied) WizardBook.invalidateCache(actor);
   refreshOpenSpellBooks(actor);
 }
 

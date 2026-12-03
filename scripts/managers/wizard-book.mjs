@@ -1,7 +1,23 @@
-import { CLASS_IDENTIFIERS, CLASS_RULE_NAMES, FLAGS, FOLDER_TYPES, HOOKS, MODULE, PACK, SETTINGS, SPELL_LIST_TYPES, WIZARD_DEFAULTS, WIZARD_SPELL_SOURCE } from '../constants.mjs';
+import {
+  CLASS_IDENTIFIERS,
+  CLASS_RULE_NAMES,
+  ENFORCEMENT_MODES,
+  FLAGS,
+  FOLDER_TYPES,
+  HOOKS,
+  MODULE,
+  PACK,
+  SETTINGS,
+  SPELL_LIST_TYPES,
+  VIOLATIONS,
+  WIZARD_DEFAULTS,
+  WIZARD_SPELL_SOURCE
+} from '../constants.mjs';
+import { buildClassSpellKey } from '../data/class-spell-key.mjs';
 import { getOrCreateSpellListFolder } from '../data/custom-lists.mjs';
 import { resolveLinkedScrollSpell } from '../data/scroll-processor.mjs';
 import { RuleSet } from './rule-set.mjs';
+import { SpellManager } from './spell-manager.mjs';
 
 /** @enum {string} Label key for each source a spell can be learned from. */
 const LEARNED_LABEL_KEYS = {
@@ -126,10 +142,13 @@ export class WizardBook {
    * @param {number} cost - Cost in base currency
    * @param {number|string} time - Time spent copying
    * @param {string} [source] - Source type (free, copied, scroll)
+   * @param {object} [options] - Copy options
+   * @param {boolean} [options.override] - Allow a free copy past the free count in `block` mode
    * @returns {Promise<boolean>} Success state
    */
-  static async copySpell(actor, classId, spellUuid, cost, time, source = WIZARD_SPELL_SOURCE.COPIED) {
+  static async copySpell(actor, classId, spellUuid, cost, time, source = WIZARD_SPELL_SOURCE.COPIED, { override = false } = {}) {
     ATLAS.log(3, 'Copying spell to spellbook', { actorName: actor.name, classId, spellUuid, cost, time, source });
+    if (source === WIZARD_SPELL_SOURCE.FREE && !(await this.#refereeFreeCopy(actor, classId, spellUuid, override))) return false;
     const costs = { cost, time };
     if (Hooks.call(HOOKS.PRE_LEARN_SPELL, { actor, classId, spellUuid, source, costs }) === false) return false;
     if (source !== WIZARD_SPELL_SOURCE.FREE && game.settings.get(MODULE.ID, SETTINGS.DEDUCT_SPELL_LEARNING_COST) && costs.cost > 0) {
@@ -138,6 +157,31 @@ export class WizardBook {
     }
     const metadata = source === WIZARD_SPELL_SOURCE.FREE ? null : { cost: costs.cost, timeSpent: costs.time };
     return this.addSpellToSpellbook(actor, classId, spellUuid, source, metadata);
+  }
+
+  /**
+   * Check a free copy against the free-spell count.
+   * @param {object} actor - The actor document
+   * @param {string} classId - The class identifier
+   * @param {string} spellUuid - UUID of the spell to copy
+   * @param {boolean} override - Copy past the count anyway
+   * @returns {Promise<boolean>} Whether the copy may proceed
+   * @private
+   */
+  static async #refereeFreeCopy(actor, classId, spellUuid, override) {
+    const spell = await fromUuid(spellUuid);
+    if (!spell?.system?.level || (await this.getRemainingFreeSpells(actor, classId)) > 0) return true;
+    const mode = SpellManager.getEnforcementMode(actor);
+    if (mode === ENFORCEMENT_MODES.OFF) return true;
+    const violation = { key: buildClassSpellKey(classId, spellUuid), code: VIOLATIONS.OVER_FREE_COPIES, data: { max: this.getMaxSpellsAllowed(actor, classId) } };
+    const allowed = override || game.user.isGM || mode !== ENFORCEMENT_MODES.BLOCK;
+    if (!allowed) {
+      ui.notifications.warn(SpellManager.describeViolation(violation));
+      return false;
+    }
+    const className = actor.spellcastingClasses?.[classId]?.name ?? classId;
+    await SpellManager.sendNotification({ actor, classChanges: { [classId]: { className, receipt: { violations: [violation], override: mode === ENFORCEMENT_MODES.BLOCK } } } });
+    return true;
   }
 
   /**
@@ -290,6 +334,7 @@ export class WizardBook {
   static invalidateCache(actor) {
     this.#journalCache.delete(actor);
     this.#spellbookCache.delete(actor);
+    RuleSet.invalidatePolicyLists(actor);
     ATLAS.log(3, 'WizardBook cache invalidated', { actorName: actor.name });
   }
 
@@ -437,5 +482,6 @@ export class WizardBook {
    */
   static #invalidateSpellbookCache(actor, classId) {
     if (this.#spellbookCache.has(actor)) this.#spellbookCache.get(actor).delete(classId);
+    RuleSet.invalidatePolicyLists(actor);
   }
 }
