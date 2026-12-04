@@ -397,7 +397,6 @@ export class ClassRules extends HandlebarsApplicationMixin(ApplicationV2) {
     // Build all flag updates into a single actor update
     const flagUpdates = {};
 
-    // ponytail: a choice matching the world setting clears the override, so the actor follows later world changes
     for (const [field, flag, setting] of OVERRIDES) {
       if (data[field] === undefined) continue;
       const world = game.settings.get(MODULE.ID, setting);
@@ -429,7 +428,6 @@ export class ClassRules extends HandlebarsApplicationMixin(ApplicationV2) {
           .split(/[\s,]+/)
           .map((n) => parseInt(n))
           .filter((n) => n > 0);
-        // ponytail: all or none ticked both mean unrestricted
         rules.schoolRestriction = schools.length && schools.length < Object.keys(CONFIG.DND5E.spellSchools).length ? { schools, offSchoolAt } : null;
         if (raw.spellLearningCostMultiplier !== undefined) rules.spellLearningCostMultiplier = parseInt(raw.spellLearningCostMultiplier) || WIZARD_DEFAULTS.SPELL_LEARNING_COST_MULTIPLIER;
         if (raw.spellLearningTimeMultiplier !== undefined) rules.spellLearningTimeMultiplier = parseFloat(raw.spellLearningTimeMultiplier) || WIZARD_DEFAULTS.SPELL_LEARNING_TIME_MULTIPLIER;

@@ -110,7 +110,6 @@ export class RuleSet {
     const actorCache = this.#classRules.get(actor);
     if (actorCache.has(classIdentifier)) return actorCache.get(classIdentifier);
     const stored = actor.spellcastingClasses?.[classIdentifier] ? actor.getFlag(MODULE.ID, FLAGS.CLASS_RULES)?.[classIdentifier] : null;
-    // ponytail: stored rules win; keys added after they were saved fall back to the class defaults
     const rules = { ...RuleSet.#getClassDefaults(classIdentifier, RuleSet.getEffectiveRuleSet(), RuleSet.#subclassOf(actor, classIdentifier)), ...stored };
     actorCache.set(classIdentifier, rules);
     return rules;

@@ -5,12 +5,6 @@
   </div>
   <div class="sidebar-filter-section"></div>
   <div class="sidebar-controls">
-    {{#if isGM}}
-      <button type="button" class="sidebar-btn" data-action="openSettings"
-        data-tooltip="{{localize 'ATLAS.Common.Settings'}}">
-        <i class="fas fa-cog" aria-hidden="true"></i>
-      </button>
-    {{/if}}
     <button type="button" class="sidebar-btn" data-action="openLoadoutDialog"
       data-tooltip="{{localize 'SPELLBOOK.Loadouts.Title'}}">
       <i class="fas fa-toolbox" aria-hidden="true"></i>
@@ -19,6 +13,12 @@
       <button type="button" class="sidebar-btn{{#if partyModeActive}} active{{/if}}" data-action="openPartyManager"
         data-tooltip="{{localize 'ATLAS.Common.PartySpells'}}">
         <i class="fas fa-users" aria-hidden="true"></i>
+      </button>
+    {{/if}}
+    {{#if assist}}
+      <button type="button" class="sidebar-btn assist-btn" data-action="openAssist" data-tooltip="{{assist.tooltip}}"
+        aria-label="{{localize 'SPELLBOOK.Assist.Badge'}}">
+        <i class="fas fa-circle-up" aria-hidden="true"></i>
       </button>
     {{/if}}
     <button type="button" class="sidebar-btn" data-action="resetState" data-tooltip="{{localize 'SPELLBOOK.UI.Reset'}}">

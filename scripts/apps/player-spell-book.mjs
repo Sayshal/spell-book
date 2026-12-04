@@ -71,7 +71,6 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       saveSpells: SpellBook.#onSaveSpells,
       requestPrepApproval: SpellBook.#onRequestPrepApproval,
       resetState: SpellBook.#onResetState,
-      toggleDetach: SpellBook.#onToggleDetach,
       openManager: SpellBook.#onOpenManager,
       openAssist: SpellBook.#onOpenAssist,
       closeSpellBook: SpellBook.#onClose
@@ -206,11 +205,8 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     context.learnTabs = tabArr.filter((t) => t.mode === 'learn');
     context.hasParty = !!PartyMode.getPrimaryGroupForActor(this.actor);
     context.partyModeActive = this.actor.getFlag(MODULE.ID, FLAGS.PARTY_MODE_ENABLED) || false;
-    context.detached = options.window?.attach ? false : options.window?.detach ? true : !!this.window.windowId;
     context.isGM = game.user.isGM;
-    const todos = await Promise.all(Object.keys(this.actor.spellcastingClasses ?? {}).map((classId) => LevelUpAssist.todo(this.actor, classId)));
-    const total = todos.reduce((sum, todo) => sum + todo.total, 0);
-    context.assist = total ? { label: _loc('SPELLBOOK.Assist.Badge', { count: total }) } : null;
+    context.assist = await this.#assistBadge();
     return context;
   }
 
@@ -272,6 +268,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @override */
   _onFirstRender(context, options) {
     super._onFirstRender(context, options);
+    new foundry.applications.ux.ContextMenu.implementation(this.element, '[data-action="toggleControls"]', [], {
+      eventName: 'click',
+      fixed: true,
+      jQuery: false,
+      onOpen: () => (ui.context.menuItems = Array.from(this._headerControlContextEntries()))
+    });
     Hooks.callAll(HOOKS.SPELL_BOOK_OPENED, { actor: this.actor, app: this });
     if (this.tabGroups.primary) this.#loadClassData(this.tabGroups.primary);
     this.#checkStalePrepared();
@@ -647,6 +649,25 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   /**
+   * Header badge for the Level Up Assist, with a per-class breakdown for the tooltip.
+   * @returns {Promise<{tooltip: string}|null>} Badge data, or null when nothing is left to pick
+   */
+  async #assistBadge() {
+    const classes = Object.entries(this.actor.spellcastingClasses ?? {});
+    const todos = await Promise.all(classes.map(([classId]) => LevelUpAssist.todo(this.actor, classId)));
+    if (!todos.some((todo) => todo.total)) return null;
+    const plural = (key, n) => _loc(`${key}.${game.i18n.pluralRules.select(n)}`, { count: n });
+    const parts = { cantrip: 'SPELLBOOK.Assist.Count.Cantrip', spell: 'SPELLBOOK.Assist.Count.Prepare', book: 'SPELLBOOK.Assist.Count.Learn', swap: 'SPELLBOOK.Assist.Prompt.Swap' };
+    const lines = todos.flatMap((todo, i) => {
+      const items = Object.entries(parts)
+        .filter(([kind]) => todo[kind] > 0)
+        .map(([kind, key]) => plural(key, todo[kind]));
+      return items.length ? [`<strong>${foundry.utils.escapeHTML(classes[i][1].name)}</strong>: ${items.join(', ')}`] : [];
+    });
+    return { tooltip: [`<strong>${_loc('SPELLBOOK.Assist.Badge')}</strong>`, ...lines].join('<br>') };
+  }
+
+  /**
    * Open the Level Up Assist for every class with work.
    * @this {SpellBook}
    */
@@ -697,25 +718,9 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     if (chosen) await openWith(chosen);
   }
 
-  /**
-   * Toggle detached-window mode for the spell book.
-   * @this {SpellBook}
-   */
-  static #onToggleDetach() {
-    if (this.window.windowId) this.attachWindow();
-    else this.detachWindow();
-  }
-
   /** @override */
-  _onDetach(from, to) {
-    super._onDetach?.(from, to);
-    this.render({ parts: ['header'] });
-  }
-
-  /** @override */
-  _onAttach(from, to) {
-    super._onAttach?.(from, to);
-    this.render({ parts: ['header'] });
+  _getHeaderControls() {
+    return [...super._getHeaderControls(), { icon: 'fas fa-bars-progress', label: 'SPELLBOOK.UI.OpenManager', action: 'openManager', visible: () => game.user.isGM }];
   }
 
   /**

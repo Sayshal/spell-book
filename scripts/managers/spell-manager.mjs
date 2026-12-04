@@ -290,7 +290,6 @@ export class SpellManager {
    * @returns {string} Spell UUID
    */
   static #toUuid(keyOrUuid) {
-    // ponytail: a key's class segment has no dot; every UUID's first segment does
     return keyOrUuid.split(':')[0].includes('.') ? keyOrUuid : parseClassSpellKey(keyOrUuid).spellUuid;
   }
 

@@ -1,18 +1,16 @@
 <header class="spell-book-header">
   <img src="modules/spell-book/assets/icon_colored.png" class="header-icon" alt="" width="20" height="20">
   <span class="header-title">{{actor.name}}</span>
-  {{#if assist}}
-    <button type="button" class="assist-badge" data-action="openAssist">
-      <i class="fas fa-wand-sparkles" aria-hidden="true"></i> {{assist.label}}
-    </button>
-  {{/if}}
   {{#if isGM}}
-    <button type="button" class="detach-btn" data-action="openManager"
-      data-tooltip="{{localize 'SPELLBOOK.UI.OpenManager'}}">
-      <i class="fas fa-bars-progress" aria-hidden="true"></i>
+    <button type="button" class="detach-btn" data-action="openSettings"
+      data-tooltip="{{localize 'ATLAS.Common.Settings'}}" aria-label="{{localize 'ATLAS.Common.Settings'}}">
+      <i class="fas fa-cog" aria-hidden="true"></i>
     </button>
   {{/if}}
-  {{> "modules/spell-book/templates/components/detach-button.hbs" buttonClass="detach-btn"}}
+  <button type="button" class="detach-btn" data-action="toggleControls"
+    data-tooltip="{{localize 'APPLICATION.TOOLS.ToggleControls'}}" aria-label="{{localize 'APPLICATION.TOOLS.ToggleControls'}}">
+    <i class="fas fa-ellipsis-vertical" aria-hidden="true"></i>
+  </button>
   <button type="button" class="close-btn" data-action="closeSpellBook"
     data-tooltip="{{localize 'APPLICATION.ACTIONS.Close'}}">
     <i class="fas fa-times" aria-hidden="true"></i>
