@@ -1,34 +1,11 @@
-## Breaking Changes
-
-- Migrate the old swap tracking flags into per-class swap allowances on first load by the GM, then delete the old flags.
-- Remove the per-actor rule set override from Class Rules. The world rule set now sets the defaults and the header reset replaces the override.
-
 ## New Features
 
-- Add a preparation referee that checks prepared spells and cantrips against class caps, swap allowances, school limits and fixed subclass spells.
-- Add a Rest Assist, with a Swap Spells button on the rest prompt, which now also appears after short rests.
-- Add API methods evaluatePreparation, savePreparedSpells and creditAllowance, and expose the managers and apps on the SPELLBOOK global.
-- Add Level Up Assist, a guided checklist for new and swapped spells for every class with picks to make, offered when the character sheet opens after a level up.
-- Add spell swap counts, a bonus swap timing, allowed schools and off-school exceptions to Class Rules.
-- Add the Preparation Enforcement setting with Off, Notify and Block modes, where Block sends rule-breaking changes to the GM as an approval card.
-- Add the Unused Swaps setting to carry unspent swaps over or expire them.
-- Prompt to unprepare spells, or drop them from a loadout being applied, when they are no longer on the class's spell list.
-- Report Changes cards sent to the GM now list each rule the change breaks, and Block mode lets the GM override.
-- Show the referee result and remaining swap counters in the Spell Book.
-- Track swap allowances per class, credited on level up, at Ability Score Improvement levels, and after short or long rests.
+- Add the Tell Apart Same-Named Spell Lists world setting, off by default, which labels spell lists that share a display name by page name, then journal name, in the Spell List Manager and Class Rules.
 
 ## Bug Fixes
 
-- Fix the cantrip limit toast showing on every cantrip change regardless of how many were prepared.
+- Fix the preparation referee flagging an arbitrary spell instead of the most recently ticked ones when picks break the prepared limit, swap allowance or school limit.
 
 ## Changes
 
-- Fill missing Class Rules keys from the class defaults instead of leaving them unset.
-- Highlight the Class Spell List field opened from Assign a Spell List with a pulsing label until Class Rules is saved.
-- Legacy defaults now set swap counts and school limits for Eldritch Knight and Arcane Trickster, and keep Mage Hand always prepared for Arcane Trickster.
-- Modern Wizard defaults now swap cantrips after a long rest and swap one extra spell after a short rest from level 5.
-- Move Detach Window and the Spell List Manager into a header menu, and move Settings from the sidebar to the header.
-- Redesign Class Rules with class tabs, section sidebars, inline display settings and a header button to reset to Legacy or Modern defaults.
-- Remove spellcasting notice cards once every listed class has a spell list, or when the actor is deleted.
-- Restyle all chat cards with a shared card header.
-- Show class tabs as icons when a character has more than three spellcasting classes.
+- Show the referee's reason right after the spell name on rows that break a preparation rule, tint the row in the error colour, and shorten the over-limit row text.

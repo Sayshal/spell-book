@@ -1,15 +1,6 @@
-## Breaking Changes
-
-- Old swap tracking flags migrate to per-class swap allowances on first GM load.
-- The per-actor rule set override is gone from Class Rules. The world rule set and header reset replace it.
-
 ## New Features
 
-- Add a preparation referee that checks prepared spells and cantrips against class rules.
-- Add a Rest Assist with a Swap Spells button on the rest prompt, now shown after short rests too.
-- Add Level Up Assist, a guided checklist for new and swapped spells after a level up.
-- Add the Preparation Enforcement setting with Off, Notify and Block modes.
-- Track swap allowances per class, credited on level up, at Ability Score Improvement levels, and after rests.
+- Add the Tell Apart Same-Named Spell Lists setting to label lists that share a display name.
 
 ## Bug Fixes
 
