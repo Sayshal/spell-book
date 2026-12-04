@@ -16,6 +16,13 @@ export function registerSettings() {
     config: true,
     type: new BooleanField({ initial: false })
   });
+  register(SETTINGS.SHOW_LIST_PAGE_NAMES, {
+    name: 'SPELLBOOK.Settings.ShowListPageNames.Name',
+    hint: 'SPELLBOOK.Settings.ShowListPageNames.Hint',
+    scope: 'world',
+    config: true,
+    type: new BooleanField({ initial: false })
+  });
   register(SETTINGS.CPR_COMPATIBILITY, {
     name: 'SPELLBOOK.Settings.CPRCompatibility.Name',
     hint: 'SPELLBOOK.Settings.CPRCompatibility.Hint',

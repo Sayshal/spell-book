@@ -1,5 +1,5 @@
 import { CARRYOVER_MODES, ENFORCEMENT_MODES, FLAGS, LIST_KINDS, MODULE, RITUAL_CASTING_MODES, RULE_SETS, SETTINGS, SWAP_MODES, TEMPLATES, WIZARD_DEFAULTS } from '../constants.mjs';
-import { getSpellListName, getSpellListPages, isSourceHiddenSpellList, syncGrantedSpellList } from '../data/_module.mjs';
+import { disambiguateListNames, getSpellListName, getSpellListPages, isSourceHiddenSpellList, syncGrantedSpellList } from '../data/_module.mjs';
 import { getPackTopLevelFolderName } from '../data/compendium-packs.mjs';
 import { ClassManager, RuleSet, SpellManager } from '../managers/_module.mjs';
 import { invalidateActorCaches } from '../utils/invalidation.mjs';
@@ -114,26 +114,21 @@ async function loadSpellListOptions(actor, assignedUuids = new Set()) {
         const exempt = isActorOwned || isModuleList;
         const sourceHidden = isSourceHiddenSpellList(page.system?.spells, exempt);
         if (sourceHidden && !assignedUuids.has(page.uuid)) continue;
-        const name = getSpellListName(page);
-        let label = name;
-        if (isActorOwned && !isGranted) {
-          const owner = game.actors.get(flags.actorId);
-          label = `${name} (${owner?.name ?? _loc('ATLAS.Common.Character')})`;
-        } else if (!isActorOwned && !isModuleList) {
-          label = `${name} (${folderName})`;
-        }
-        if (sourceHidden) label = `${label} (${_loc('SPELLBOOK.Settings.SourceDisabledSuffix')})`;
+        let suffix = '';
+        if (isActorOwned && !isGranted) suffix = ` (${game.actors.get(flags.actorId)?.name ?? _loc('ATLAS.Common.Character')})`;
+        else if (!isActorOwned && !isModuleList) suffix = ` (${folderName})`;
+        if (sourceHidden) suffix += ` (${_loc('SPELLBOOK.Settings.SourceDisabledSuffix')})`;
         const type = page.system?.type || 'other';
         const groupKey =
           type === 'class' ? 'SPELLBOOK.Settings.SpellListGroups.Class' : type === 'subclass' ? 'SPELLBOOK.Settings.SpellListGroups.Subclass' : 'SPELLBOOK.Settings.SpellListGroups.Other';
-        options.push({ value: page.uuid, label, group: _loc(groupKey) });
+        options.push({ value: page.uuid, name: getSpellListName(page), pageName: page.name, journal: page.journalName, suffix, group: _loc(groupKey) });
       }
     } catch (error) {
       ATLAS.log(2, `Skipping pack "${pack?.metadata?.label ?? pack?.metadata?.id}" while building spell list options`, error);
     }
   }
-  options.sort((a, b) => a.label.localeCompare(b.label));
-  return options;
+  disambiguateListNames(options);
+  return options.map(({ value, name, suffix, group }) => ({ value, label: name + suffix, group })).sort((a, b) => a.label.localeCompare(b.label));
 }
 
 /**

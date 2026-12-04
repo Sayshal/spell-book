@@ -93,6 +93,7 @@ export const SETTINGS = {
   PLAYER_UI_SCHOOL: 'playerUISchool',
   PLAYER_UI_SPELL_LEVEL: 'playerUISpellLevel',
   REGISTRY_ENABLED_LISTS: 'registryEnabledLists',
+  SHOW_LIST_PAGE_NAMES: 'showListPageNames',
   SPELL_BOOK_POSITION: 'spellBookPositionn',
   SPELL_COPY_DOWNTIME_NOTE: 'spellCopyDowntimeNote',
   SPELL_LIST_KINDS_MIGRATION_COMPLETE: 'spellListKindsMigrationComplete',

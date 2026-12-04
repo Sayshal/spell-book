@@ -11,14 +11,14 @@ import {
   TAB_IDS,
   TAB_PREFIXES,
   TEMPLATES,
+  VIOLATIONS,
   WIZARD_DEFAULTS,
   WIZARD_SPELL_SOURCE
 } from '../constants.mjs';
-import { buildClassSpellKey, parseClassSpellKey, getConfigLabel, getSpellSourceDocument, getTargetUserId, isGrantedSpell, loadUserSpellData, scanForScrollSpells } from '../data/_module.mjs';
+import { buildClassSpellKey, getConfigLabel, getSpellSourceDocument, getTargetUserId, isGrantedSpell, loadUserSpellData, parseClassSpellKey, scanForScrollSpells } from '../data/_module.mjs';
 import { ClassRules, LoadoutSelector, SpellComparison, SpellNotes } from '../dialogs/_module.mjs';
 import { refreshChrisPremades } from '../integrations/chris-premades.mjs';
 import { ClassManager, Loadouts, PartyMode, RuleSet, SpellDataManager, SpellManager, WizardBook } from '../managers/_module.mjs';
-import { LevelUpAssist } from './level-up-assist.mjs';
 import {
   addSpellToActorFavorites,
   bindFilterListeners,
@@ -35,6 +35,7 @@ import {
 import { requestCopyApproval } from '../utils/copy-approval.mjs';
 import { requestPrepApproval } from '../utils/prep-approval.mjs';
 import { offerStalePreparedRemoval } from '../utils/stale-spells.mjs';
+import { LevelUpAssist } from './level-up-assist.mjs';
 import { PartyCoordinator } from './party-coordinator.mjs';
 import { SpellListManager } from './spell-list-manager.mjs';
 
@@ -106,6 +107,9 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
 
   /** @type {Map<string, object>} Latest referee receipt per class tab */
   #receipts = new Map();
+
+  /** @type {Map<string, string[]>} Spell UUIDs ticked per tab, oldest first, so the referee flags the newest picks */
+  #tickOrder = new Map();
 
   /** @type {Map<string, number>} Render sequence per tab, so a slow receipt never overwrites a newer one */
   #receiptSeq = new Map();
@@ -261,6 +265,11 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       if (sbCheckbox) sbCheckbox.classList.toggle('checked', cb.checked);
       const spellItem = cb.closest('.spell-item');
       if (spellItem) spellItem.classList.toggle('prepared-spell', cb.checked);
+      if (tabId) {
+        const order = (this.#tickOrder.get(tabId) ?? []).filter((uuid) => uuid !== cb.dataset.uuid);
+        if (cb.checked) order.push(cb.dataset.uuid);
+        this.#tickOrder.set(tabId, order);
+      }
       if (tabId && !this.#isLearnTab(tabId)) this.#renderReceipt(tabId);
     });
   }
@@ -768,6 +777,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
    */
   async refreshClassTab(classIdentifier) {
     this.#pendingChanges.delete(classIdentifier);
+    this.#tickOrder.delete(classIdentifier);
     if (!this.#state.get(classIdentifier)?.loaded) return;
     await this.#renderClassResults(classIdentifier);
     this.#renderReceipt(classIdentifier);
@@ -1533,7 +1543,9 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
    */
   #buildProposal(tabId) {
     const classId = this.#resolveClassId(tabId);
-    return new Set(this.getCurrentPreparedUuids(tabId).map((uuid) => buildClassSpellKey(classId, uuid)));
+    const ticked = this.#tickOrder.get(tabId) ?? [];
+    const uuids = this.getCurrentPreparedUuids(tabId).sort((a, b) => ticked.indexOf(a) - ticked.indexOf(b));
+    return new Set(uuids.map((uuid) => buildClassSpellKey(classId, uuid)));
   }
 
   /**
@@ -1566,6 +1578,8 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     for (const el of panel.querySelectorAll('.spell-item.violation, .spell-item.referee-add, .spell-item.referee-drop')) {
       el.classList.remove('violation', 'referee-add', 'referee-drop');
       delete el.dataset.reason;
+      const title = el.querySelector('.spell-title-text');
+      if (title) delete title.dataset.reason;
     }
     const row = (key) => panel.querySelector(`input[type="checkbox"][data-uuid="${CSS.escape(parseClassSpellKey(key).spellUuid)}"]`)?.closest('.spell-item');
     for (const key of receipt.adds) row(key)?.classList.add('referee-add');
@@ -1578,10 +1592,13 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
           footerWarnings.push(reason);
           continue;
         }
+        const rowReason = violation.code === VIOLATIONS.OVER_CAP ? _loc('SPELLBOOK.Referee.Violation.OVER_CAP_ROW') : reason;
         const el = row(violation.key);
         if (!el) continue;
         el.classList.add('violation');
-        el.dataset.reason = el.dataset.reason ? `${el.dataset.reason} ${reason}` : reason;
+        el.dataset.reason = el.dataset.reason ? `${el.dataset.reason} ${rowReason}` : rowReason;
+        const title = el.querySelector('.spell-title-text');
+        if (title) title.dataset.reason = el.dataset.reason;
       }
     }
     const footer = panel.querySelector('.preparation-footer');

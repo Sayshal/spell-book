@@ -322,7 +322,7 @@ export class SpellManager {
    * Compare a proposed prepared set for one class against its baseline and policy.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
-   * @param {string[]|Set<string>} proposedKeys - Class spell keys the player wants prepared
+   * @param {string[]|Set<string>} proposedKeys - Class spell keys the player wants prepared, newest picks last
    * @param {object} [options] - Evaluation inputs
    * @param {object|null} [options.policy] - From RuleSet.getPolicy; null when the class is not on the actor
    * @param {object} [options.allowance] - From getAllowance; read from the actor when omitted
@@ -337,7 +337,7 @@ export class SpellManager {
     const proposal = [...proposedKeys].filter(countable);
     const proposalSet = new Set(proposal);
     const baseline = new Set((allowance.baseline ?? []).filter(countable));
-    const adds = proposal.filter((key) => !baseline.has(key)).sort();
+    const adds = proposal.filter((key) => !baseline.has(key));
     const drops = [...baseline].filter((key) => !proposalSet.has(key)).sort();
     const violations = [];
     const flag = (keys, code, data = {}) => {

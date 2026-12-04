@@ -425,7 +425,10 @@ export async function findAllSpellLists() {
     const duplicateUuid = customMappings[list.uuid];
     if (duplicateUuid) {
       const dup = await fromUuid(duplicateUuid);
-      if (dup) list.name = getSpellListName(dup);
+      if (dup) {
+        list.name = getSpellListName(dup);
+        list.pageName = dup.name;
+      }
     }
     const actorId = list.flags?.[MODULE.ID]?.actorId;
     if (!actorId) continue;
@@ -439,7 +442,24 @@ export async function findAllSpellLists() {
       list.pack = _loc('SPELLBOOK.Manager.ListKind.PlayerSpellbook');
     }
   }
+  disambiguateListNames(lists);
   return lists;
+}
+
+/**
+ * Tell apart spell lists that share a display name: first by page name, then by journal name.
+ * @param {Array<{name: string, pageName: string, journal: string, suffix: (string|undefined)}>} lists - Entries renamed in place; a suffix counts toward the name
+ */
+export function disambiguateListNames(lists) {
+  if (!game.settings.get(MODULE.ID, SETTINGS.SHOW_LIST_PAGE_NAMES)) return;
+  const rename = (label) => {
+    const counts = new Map();
+    const key = (list) => list.name + (list.suffix ?? '');
+    for (const list of lists) counts.set(key(list), (counts.get(key(list)) ?? 0) + 1);
+    for (const list of lists) if (counts.get(key(list)) > 1) list.name = label(list);
+  };
+  rename((list) => list.pageName ?? list.name);
+  rename((list) => (list.journal ? `${list.name} (${list.journal})` : list.name));
 }
 
 /**
@@ -458,6 +478,7 @@ function harvestPackLists(pack, pages, lists, isCustomPack) {
     lists.push({
       uuid: page.uuid,
       name: getSpellListName(page),
+      pageName: page.name,
       journal: page.journalName,
       pack: kindLabel ? _loc(kindLabel) : topLevelFolder || pack.metadata.label,
       packageName: pack.metadata.packageName,
