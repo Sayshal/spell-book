@@ -41,14 +41,20 @@ Because preparing your spells shouldn't feel like an IRS audit.
 
 **Details Customization:** Turn specific metadata pieces on and off per spell row: level, components, school, casting time, range, damage type, condition, save, concentration, material components. Player and GM configurations are independent. Changes apply to open windows live.
 
+**Preparation Referee:** Checks every save against the class's spell and cantrip limits, swap allowances, allowed schools and fixed subclass spells. Off, Notify or Block per world, with a per-character override. Under Block, a player can send a rule-breaking change to the GM as an approval card.
+
+**Level Up Assist:** A guided checklist after a level up or rest. One tab per class with picks left: free spellbook copies, new cantrips, new spells and swaps, then a review before saving.
+
+<img src="https://wiki.3deathsaves.com/spell-book/level-up-assist.png" alt="Level Up Assist" width="750">
+
 ---
 
 ## Also Included
 
 - **Spell Notes:** Per-user personal annotations on any spell. Optional injection into the dnd5e sheet's spell description (before or after).
 - **Subclass Spell Lists:** Pick the Life Domain or Oath of Devotion list directly instead of relying on dnd5e's registry to auto-merge.
-- **Swap Timing:** Per-class cantrip and spell swapping: level-up, long-rest, or never. The long-rest swap prompt fires on rest completion, not when the window opens.
-- **GM Notifications:** Optional chat message when a player adds or removes any prepared spell, flagging over-limit changes. World toggle with per-actor override.
+- **Swap Allowances:** Per-class cantrip and spell swaps, credited on level up, at Ability Score Improvement levels, and after short or long rests. Unspent swaps carry over or expire.
+- **Change Reports:** Optional GM chat card listing the spells a player added or removed and any rule the change broke. World toggle with per-actor override.
 - **Troubleshooter:** GM diagnostic that generates a JSON report to paste into a GitHub issue or Discord.
 - **Light and dark themes:** Light uses the dnd5e parchment texture with copper accents.
 - **Macro pack:** Five ready-made macros ship in the module's compendium — quick access, slot tracker, scroll scanner, spells-not-in-lists, and flag purge.
