@@ -1,5 +1,5 @@
 import { LevelUpAssist, PartyCoordinator, SpellBook, SpellListManager } from '../apps/_module.mjs';
-import { ASSETS, MODULE, SETTINGS, SWAP_MODES, TEMPLATES } from '../constants.mjs';
+import { ASSETS, MODULE, QUERIES, SETTINGS, SWAP_MODES, TEMPLATES } from '../constants.mjs';
 import { PartyMode, SpellManager } from '../managers/_module.mjs';
 const { DialogV2 } = foundry.applications.api;
 const { renderTemplate } = foundry.applications.handlebars;
@@ -109,13 +109,14 @@ export function createPartyButton({ groupActor, partyActors, className }) {
 /**
  * Prompt to open the Spell Book after a rest credited swaps.
  * @param {object} actor - The resting actor
- * @param {boolean} longRest - Whether the rest was a long rest
- * @param {Array<{name: string, line: string}>} lines - One budget line per class
- * @param {string[]} assistClasses - Classes the rest Assist button opens
- * @param {number} swaps - Swaps those classes can make
+ * @param {object} prompt - Prompt data
+ * @param {boolean} prompt.longRest - Whether the rest was a long rest
+ * @param {Array<{name: string, line: string}>} prompt.lines - One budget line per class
+ * @param {string[]} prompt.assistClasses - Classes the rest Assist button opens
+ * @param {number} prompt.swaps - Swaps those classes can make
  * @returns {Promise<void>}
  */
-async function promptRestSwap(actor, longRest, lines, assistClasses, swaps) {
+async function promptRestSwap(actor, { longRest, lines, assistClasses, swaps }) {
   if (game.settings.get(MODULE.ID, SETTINGS.DISABLE_LONG_REST_SWAP_PROMPT)) {
     ui.notifications.info(_loc('SPELLBOOK.LongRest.SwapAvailableNotification', { name: actor.name, classes: lines.map((l) => l.name).join(', ') }));
     return;
@@ -224,5 +225,21 @@ export async function onRestCompleted(actor, result) {
     if (classSwaps > 0) assistClasses.push(classId);
     swaps += classSwaps;
   }
-  if (lines.length && actor.isOwner) await promptRestSwap(actor, result.longRest, lines, assistClasses, swaps);
+  if (!lines.length || !actor.isOwner) return;
+  const player = game.user.isGM && game.users.find((user) => user.active && !user.isGM && actor.testUserPermission(user, 'OWNER'));
+  const prompt = { longRest: result.longRest, lines, assistClasses, swaps };
+  if (player) player.query(QUERIES.REST_SWAP_PROMPT, { actorUuid: actor.uuid, ...prompt });
+  else await promptRestSwap(actor, prompt);
+}
+
+/**
+ * Show a rest swap prompt the GM sent to this player.
+ * @param {object} data - The actor UUID plus promptRestSwap's prompt data
+ * @param {string} data.actorUuid - The resting actor's UUID
+ * @returns {Promise<boolean>} True once the prompt is shown
+ */
+export async function onRestSwapQuery({ actorUuid, ...prompt }) {
+  const actor = await fromUuid(actorUuid);
+  if (actor) promptRestSwap(actor, prompt);
+  return true;
 }

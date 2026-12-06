@@ -468,6 +468,7 @@ export class SpellManager {
           }
         }
       }
+      if (!credited) return null;
     }
     if (credited) {
       allowance.baseline = this.getPreparedKeys(actor, classIdentifier);

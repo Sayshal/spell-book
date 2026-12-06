@@ -1,5 +1,5 @@
 import { onAssistAdvancement, promptPendingAssist, SpellBook, SpellListManager } from './apps/_module.mjs';
-import { HOOKS, MODULE, PACK, SETTINGS, SWAP_MODES } from './constants.mjs';
+import { HOOKS, MODULE, PACK, QUERIES, SETTINGS, SWAP_MODES } from './constants.mjs';
 import { ensureUserSpellDataPages, invalidateTargetUserCache, invalidateUserSpellDataCache } from './data/_module.mjs';
 import { initializePeddler, onRenderScrollPurchase, onSpellLearned, onTidy5eGroupSheetRender, onTidy5eQuadroneRender, onTidy5eRender, registerDowntimeNote } from './integrations/_module.mjs';
 import { SpellDataManager, SpellManager } from './managers/_module.mjs';
@@ -12,7 +12,7 @@ import {
   onSpellcastingRulesUpdate
 } from './managers/spellcasting-notice.mjs';
 import { DescriptionInjector } from './ui/_module.mjs';
-import { invalidateActorCaches, onActorSheetRender, onCompendiumDirectoryRender, onGroupActorRender, onRenderPrepApproval, onRestCompleted, onUpdateActor } from './utils/_module.mjs';
+import { invalidateActorCaches, onActorSheetRender, onCompendiumDirectoryRender, onGroupActorRender, onRenderPrepApproval, onRestCompleted, onRestSwapQuery, onUpdateActor } from './utils/_module.mjs';
 
 /** Register all hooks for the Spell Book module. */
 export function registerHooks() {
@@ -21,6 +21,7 @@ export function registerHooks() {
   Hooks.on('renderGroupActorSheet', onGroupActorRender);
   Hooks.on('renderCompendiumDirectory', onCompendiumDirectoryRender);
   Hooks.on('dnd5e.restCompleted', onRestCompleted);
+  CONFIG.queries[QUERIES.REST_SWAP_PROMPT] = onRestSwapQuery;
   if (game.modules.get('tidy5e-sheet')?.active) {
     Hooks.on('tidy5e-sheet.renderActorSheet', onTidy5eRender);
     Hooks.on('renderTidy5eCharacterSheet', onTidy5eRender);

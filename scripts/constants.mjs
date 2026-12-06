@@ -15,6 +15,9 @@ export const HOOKS = {
   SPELL_LEARNED: `${MODULE.ID}.spellLearned`
 };
 
+/** @enum {string} User queries this module registers in CONFIG.queries */
+export const QUERIES = { REST_SWAP_PROMPT: `${MODULE.ID}.restSwapPrompt` };
+
 /** @enum {string} Compendium pack IDs */
 export const PACK = { SPELLS: 'spell-book.custom-spell-lists', MACROS: 'spell-book.spell-book-macros', USER_SPELL_DATA: 'spell-book.user-spell-data' };
 
