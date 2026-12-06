@@ -358,9 +358,13 @@ export class SpellManager {
       receipt.charge[kind] = charge;
       receipt.due[kind] = due;
       receipt.budget[kind] = budget;
-      if (due > budget) flag(kindAdds.slice(-(due - budget)), VIOLATIONS.NO_SWAP, { kind, budget, when: policy.triggers[kind].map((t) => t.mode) });
-      if (cap > 0 && count > cap) {
-        if (kindAdds.length) flag(kindAdds.slice(-(count - cap)), VIOLATIONS.OVER_CAP, { kind, cap, count });
+      const overCap = cap > 0 && count > cap;
+      const locked = budget === 0 && due > 0;
+      const over = overCap && !locked ? Math.min(count - cap, kindAdds.length) : 0;
+      const noSwap = locked ? kindAdds : due > budget ? kindAdds.slice(0, kindAdds.length - over).slice(-(due - budget)) : [];
+      flag(noSwap, VIOLATIONS.NO_SWAP, { kind, budget, when: policy.triggers[kind].map((t) => t.mode) });
+      if (overCap) {
+        if (over) flag(kindAdds.slice(-over), VIOLATIONS.OVER_CAP, { kind, cap, count });
         else violations.push({ key: null, code: VIOLATIONS.OVER_CAP, data: { kind, cap, count }, warning: true });
       }
     }
@@ -758,6 +762,17 @@ export class SpellManager {
   }
 
   /**
+   * Whether an owned spell is a copy of a spell UUID, matched the same way the Spell Book renders it.
+   * @param {object} item - The spell item
+   * @param {string} uuid - Spell UUID
+   * @returns {boolean} True when the item is a copy of the spell
+   * @private
+   */
+  static #isCopyOf(item, uuid) {
+    return item.uuid === uuid || getCanonicalSpellUuid(item) === uuid;
+  }
+
+  /**
    * Compute prepared-spell changes from spell data.
    * @param {object} classSpellData - Spell data keyed by classSpellKey
    * @returns {{added: object[], removed: object[]}} Added/removed spell descriptors ({ uuid, name, level })
@@ -806,9 +821,7 @@ export class SpellManager {
           await this.#ensureRitualSpellOnActor(actor, uuid, classIdentifier, spellsToCreate);
         } else if (isRitual && ritualCasting !== RITUAL_CASTING_MODES.ALWAYS) {
           // Remove ritual copy when unpreparing and mode isn't 'always'
-          const ritualCopy = actor.itemTypes.spell.find(
-            (s) => (s._stats?.compendiumSource === uuid || s.uuid === uuid) && ClassManager.getSpellClassIdentifier(s) === classIdentifier && s.system?.method === SPELL_MODE.RITUAL
-          );
+          const ritualCopy = actor.itemTypes.spell.find((s) => this.#isCopyOf(s, uuid) && ClassManager.getSpellClassIdentifier(s) === classIdentifier && s.system?.method === SPELL_MODE.RITUAL);
           if (ritualCopy) spellIdsToRemove.push(ritualCopy.id);
         }
       } else if (isRitual && ritualCasting === RITUAL_CASTING_MODES.ALWAYS) {
@@ -863,7 +876,7 @@ export class SpellManager {
    */
   static async #ensureSpellOnActor(actor, uuid, classIdentifier, preparationMode, spellsToCreate, spellsToUpdate) {
     const sourceItem = buildClassSourceItem(classIdentifier);
-    const allMatchingSpells = actor.itemTypes.spell.filter((s) => s._stats?.compendiumSource === uuid || s.uuid === uuid);
+    const allMatchingSpells = actor.itemTypes.spell.filter((s) => this.#isCopyOf(s, uuid));
     const matchingSpells = allMatchingSpells.filter((i) => {
       const spellClassId = ClassManager.getSpellClassIdentifier(i);
       if (spellClassId && spellClassId !== classIdentifier) return false;
@@ -921,9 +934,7 @@ export class SpellManager {
    */
   static async #ensureRitualSpellOnActor(actor, uuid, classIdentifier, spellsToCreate) {
     ATLAS.log(3, 'Ensuring ritual spell on actor', { actorName: actor.name, uuid, classIdentifier });
-    const existingRitual = actor.itemTypes.spell.find(
-      (s) => (s._stats?.compendiumSource === uuid || s.uuid === uuid) && ClassManager.getSpellClassIdentifier(s) === classIdentifier && s.system?.method === SPELL_MODE.RITUAL
-    );
+    const existingRitual = actor.itemTypes.spell.find((s) => this.#isCopyOf(s, uuid) && ClassManager.getSpellClassIdentifier(s) === classIdentifier && s.system?.method === SPELL_MODE.RITUAL);
     if (existingRitual) return;
     const sourceSpell = await fromUuid(uuid);
     if (sourceSpell) {
@@ -940,7 +951,7 @@ export class SpellManager {
   }
 
   /**
-   * Handle unpreparing a spell — remove or keep as ritual.
+   * Handle unpreparing a spell: remove every prepared copy of it for the class, keeping a ritual copy when the class casts rituals.
    * @param {object} actor - The actor document
    * @param {string} uuid - Spell UUID
    * @param {string} classIdentifier - Owning class identifier
@@ -948,24 +959,23 @@ export class SpellManager {
    * @private
    */
   static async #handleUnpreparingSpell(actor, uuid, classIdentifier, spellIdsToRemove) {
-    const matchingSpells = actor.itemTypes.spell.filter((s) => {
-      if (s._stats?.compendiumSource !== uuid && s.uuid !== uuid) return false;
-      if (ClassManager.getSpellClassIdentifier(s) !== classIdentifier) return false;
-      return this.#isCountable(s);
+    const preparedByClass = actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
+    const claimedElsewhere = Object.entries(preparedByClass).some(([id, keys]) => id !== classIdentifier && keys?.includes(buildClassSpellKey(id, uuid)));
+    const preparedCopies = actor.itemTypes.spell.filter((s) => {
+      if (s.system.prepared !== 1 || !this.#isCopyOf(s, uuid) || !this.#isCountable(s)) return false;
+      const owner = ClassManager.getSpellClassIdentifier(s);
+      return owner ? owner === classIdentifier : !claimedElsewhere;
     });
-    if (matchingSpells.length === 0) return;
-    let targetSpell = matchingSpells.find((s) => s.system.prepared === 1 && s.system.method !== SPELL_MODE.RITUAL);
-    if (!targetSpell) targetSpell = matchingSpells.find((s) => s.system.prepared === 1);
-    if (!targetSpell) return;
-    const isRitual = this.#isRitualSpell(targetSpell);
-    const classRules = RuleSet.getClassRules(actor, classIdentifier);
-    const ritualEnabled = classRules.ritualCasting === RITUAL_CASTING_MODES.ALWAYS;
-    if (isRitual && ritualEnabled && targetSpell.system.level > 0) {
-      if (targetSpell.system.method === SPELL_MODE.RITUAL) return;
-      spellIdsToRemove.push(targetSpell.id);
+    const regular = preparedCopies.filter((s) => s.system.method !== SPELL_MODE.RITUAL);
+    if (regular.length) {
+      spellIdsToRemove.push(...regular.map((s) => s.id));
       return;
     }
-    spellIdsToRemove.push(targetSpell.id);
+    const ritualCopy = preparedCopies[0];
+    if (!ritualCopy) return;
+    const ritualEnabled = RuleSet.getClassRules(actor, classIdentifier).ritualCasting === RITUAL_CASTING_MODES.ALWAYS;
+    if (ritualEnabled && this.#isRitualSpell(ritualCopy) && ritualCopy.system.level > 0) return;
+    spellIdsToRemove.push(ritualCopy.id);
   }
 
   /**

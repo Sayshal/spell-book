@@ -114,6 +114,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @type {Map<string, number>} Render sequence per tab, so a slow receipt never overwrites a newer one */
   #receiptSeq = new Map();
 
+  /** @type {boolean} Whether a save is running, so a double-click can't save twice */
+  #saving = false;
+
+  /** @type {boolean} Whether item hooks asked for a reload mid-save, before the prepared flag was written */
+  #reloadAfterSave = false;
+
   /**
    * @param {object} [options] - Application options
    * @param {object} options.actor - The actor whose spell book to display
@@ -785,6 +791,10 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
 
   /** Invalidate and reload every class tab currently loaded (e.g. after Class Rules changes). */
   async reloadAllClasses() {
+    if (this.#saving) {
+      this.#reloadAfterSave = true;
+      return;
+    }
     const tabIds = [...this.#state.keys()];
     this.#state.clear();
     SpellDataManager.invalidateCache(this.actor);
@@ -1461,6 +1471,23 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
    * @param {HTMLElement} _target - Action button (unused)
    */
   static async #onSaveSpells(_event, _target) {
+    if (this.#saving) return;
+    this.#saving = true;
+    try {
+      await this.#saveSpells();
+    } finally {
+      this.#saving = false;
+    }
+    if (!this.#reloadAfterSave) return;
+    this.#reloadAfterSave = false;
+    await this.reloadAllClasses();
+  }
+
+  /**
+   * Collect checkbox state per class and save it through the referee.
+   * @private
+   */
+  async #saveSpells() {
     for (const [tabId] of this.#pendingChanges) {
       if (tabId === this.tabGroups.primary) continue;
       this.#restorePendingChanges(tabId);
