@@ -1,7 +1,4 @@
 ## Bug Fixes
 
-- Fix a second Save click starting another save while the first is running.
-- Fix preparing a spell adding a duplicate when that class's existing copy lacked the standard compendium source link.
-- Fix the referee giving a pick both swap and over-limit warnings. With no swaps left, every new pick that replaces a saved spell shows the swap warning; otherwise the newest picks past the limit show the over-limit warning.
-- Fix unprepared spells showing as checked after saving and coming back on the next save.
-- Fix unpreparing a spell leaving other prepared copies for that class, including copies with no class set when no other class has the spell prepared.
+- Fix a short rest that grants no swaps showing the swap prompt again for an unused long-rest swap.
+- Fix the swap prompt opening for the GM when the GM runs a rest on a player's character. It now opens for an online player owner and falls back to the GM only when no player owner is online.
