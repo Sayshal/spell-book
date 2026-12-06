@@ -1,7 +1,3 @@
-## New Features
-
-- Add the Tell Apart Same-Named Spell Lists setting to label lists that share a display name.
-
 ## Bug Fixes
 
-- 1 bug squashed
+- 5 bugs squashed
