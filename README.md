@@ -1,8 +1,8 @@
 # Spell Book
 
-Because preparing your spells shouldn't feel like an IRS audit.
+![Spell Book](https://wiki.3deathsaves.com/spell-book/banner.png)
 
-![Spell Book Hero](https://wiki.3deathsaves.com/spell-book/hero.png)
+Because preparing your spells shouldn't feel like an IRS audit.
 
 ![GitHub release](https://img.shields.io/github/v/release/Sayshal/spell-book?style=for-the-badge)
 ![GitHub Downloads (specific asset, all releases)](<https://img.shields.io/github/downloads/Sayshal/spell-book/module.zip?style=for-the-badge&logo=foundryvirtualtabletop&logoColor=white&logoSize=auto&label=Downloads%20(Total)&color=ff144f>)
@@ -14,6 +14,8 @@ Because preparing your spells shouldn't feel like an IRS audit.
 **[Read the Wiki](https://wiki.3deathsaves.com/spell-book/)** for the full walkthrough.
 
 ---
+
+![Spell Book Hero](https://wiki.3deathsaves.com/spell-book/hero.png)
 
 ## What You Get
 
