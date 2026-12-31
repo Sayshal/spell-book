@@ -1,3 +1,7 @@
+## New Features
+
+- Add a "not found" count to the Spell List Manager footer when some spells on the open list cannot be found.
+
 ## Bug Fixes
 
-- 1 bug squashed
+- 28 bugs squashed

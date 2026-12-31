@@ -1,11 +1,39 @@
+## New Features
+
+- Add a "not found" count to the Spell List Manager footer when some spells on the open list cannot be found. Its tooltip gives the likely causes, such as a source disabled in the Compendium Browser or a module that is turned off.
+
 ## Bug Fixes
 
-- Fix two chat card style rules that added slight overhead to page updates during combat while the chat tab was open, even with no Spell Book cards in chat. Card appearance is unchanged.
+- Fix a class tab that was already loaded not picking up filters changed while another tab was open.
+- Fix a spell being listed under Duplicate Prepared Spells when only one party member has it, for example from both a class and a feat.
+- Fix an open Spell Book not adding or removing the tab for a class's spellbook when Use a Spellbook is changed in Class Rules. The tab now appears or disappears without reopening the window.
+- Fix By Spell messages using the plural for a single list.
+- Fix By Spell removing the selected spells from lists that held only some of them when changes to other lists were applied. Those lists now stay unchanged unless clicked.
+- Fix class rules and spell list assignments changed by the GM not reaching a player who had already opened their Spell Book until that player refreshed. An open Spell Book now updates when its class rules change, or when a spell list assigned to it is edited or deleted.
+- Fix class spells marked Always Prepared, such as a cleric's domain spells, being left out of the Party Spell Synergy Analysis, the prepared counts in Party Spell Coordination and the party icons in the Spell Book.
+- Fix favorite stars disappearing when the Spell Book reloads or is reopened. Stars now come from the favorites on the character sheet.
+- Fix old cantrip limits staying in place until a reload after changing the Cantrip Scale Value Keys setting.
+- Fix Prepared Only hiding spells on the Granted Spells tab and on spellbook tabs such as Wizard Spell Book. The filter no longer affects those tabs.
+- Fix rounding that could leave the spell level and school percentages in the Party Spell Synergy Analysis a point or more away from 100%.
+- Fix Spell Book filters staying active after the window closes. The next Spell Book opened with empty filter boxes but still had spells missing.
+- Fix spell counts in the Spell List Manager and the ticks in By Spell staying out of date after a spell list is edited, until a reload.
+- Fix spell counts reading "1 spells" in the Spell List Manager and on saved loadouts.
+- Fix spell level, school and concentration percentages in the Party Spell Synergy Analysis coming out too high, with totals over 100%, when members prepare the same spells. They are now shares of all prepared copies.
+- Fix the By Spell confirmation referring to "this spell" and giving the wrong number of lists when several spells are selected. It now gives the number of spells and the number of lists.
+- Fix the damage types heading in the Party Spell Synergy Analysis showing the raw text "DND5E.DamageTypes".
+- Fix the recommendation about too many low-level spells appearing too easily when members prepare the same spells.
+- Fix the Spell Book using the old contents of a wizard's spellbook after that spellbook was edited elsewhere, such as in the Spell List Manager.
+- Fix the spell list going blank when a loadout is applied with Prepared Only ticked. Spells prepared by a loadout or staged by the Level Up Assist are now filtered by their new ticks.
+- Fix the Spell List Manager footer keeping its old spell count after a spell is added to or removed from the list being edited.
+- Fix the Spell List Manager footer still showing the selection controls after Escape leaves selection mode.
+- Fix the Spell List Manager's bulk add and remove messages saying "1 spells" when one spell is selected.
+- Fix the star lighting up for a spell the character does not have on their sheet, which was never saved as a favorite. The star now stays off.
+- Fix the tooltip with the number of lists a spell is on missing from some spell rows in By Spell.
+- Fix Total Unique Spells and Total Prepared Spells in the Party Spell Synergy Analysis counting a spell twice when members have it from different compendiums. Spells are now matched by name.
+- Fix unsaved ticks being lost when an open Spell Book reloads. They are dropped only for a class whose prepared spells someone else has just saved.
+- Fix unspent swaps staying available after a class rules change removes the rest or level up timing that earned them. Saving the new rules now clears those swaps.
 
 ## Changes
 
-- Update development dependencies. No in-game effect.
-
-## Documentation
-
-- README now shows the banner at the top, with the hero screenshot moved down above "What You Get".
+- Change clicks on a list that holds only some of the selected spells in By Spell to cycle through ticked, unticked and unchanged.
+- Exclude the linked dnd5e folder from the stylelint scripts. No in-game effect.
