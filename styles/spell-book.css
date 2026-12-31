@@ -3630,7 +3630,7 @@
 }
 
 /* Chat cards: title band, body, footer band */
-li.chat-message:has(.sb-card) {
+li.chat-message.sb-message {
   --sb-card-gold: rgb(216 186 124);
   --sb-card-line: rgb(216 186 124 / 25%);
   --sb-card-muted: rgb(169 161 192);
@@ -3663,7 +3663,7 @@ li.chat-message:has(.sb-card) {
   }
 }
 
-:is(.chat-popout, #chat-log, .chat-log) .message:has(.sb-card)::before {
+:is(.chat-popout, #chat-log, .chat-log) .message.sb-message::before {
   display: none;
 }
 

@@ -68,6 +68,9 @@ export function registerHooks() {
   Hooks.on('deleteActiveEffect', invalidateFromEffect);
   Hooks.on('dnd5e.advancementManagerComplete', onAdvancementComplete);
   Hooks.on('dnd5e.advancementManagerComplete', onAssistAdvancement);
+  Hooks.on('renderChatMessageHTML', (_message, html) => {
+    if (html.querySelector('.sb-card')) html.classList.add('sb-message');
+  });
   Hooks.on('renderChatMessageHTML', onRenderSpellcastingNotice);
   Hooks.on('renderChatMessageHTML', onRenderPrepApproval);
   Hooks.on('updateActor', onUpdateActor);
