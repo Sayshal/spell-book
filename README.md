@@ -9,7 +9,7 @@ Because preparing your spells shouldn't feel like an IRS audit.
 
 ![Foundry Version](https://img.shields.io/endpoint?url=https%3A%2F%2Ffoundryshields.com%2Fversion%3Fstyle%3Dfor-the-badge%26url%3Dhttps%3A%2F%2Fgithub.com%2FSayshal%2Fspell-book%2Freleases%2Flatest%2Fdownload%2Fmodule.json)
 ![D&D5E Version](https://img.shields.io/endpoint?url=https%3A%2F%2Ffoundryshields.com%2Fsystem%3FnameType%3Dfoundry%26showVersion%3D1%26style%3Dfor-the-badge%26url%3Dhttps%3A%2F%2Fgithub.com%2FSayshal%2Fspell-book%2Freleases%2Flatest%2Fdownload%2Fmodule.json)
-[![Discord](https://dcbadge.limes.pink/api/server/PzzUwU9gdz)](https://discord.gg/PzzUwU9gdz)
+[![Discord](https://dcbadge.limes.pink/api/server/PzzUwU9gdz)](https://3deathsaves.com/discord)
 
 **[Read the Wiki](https://wiki.3deathsaves.com/spell-book/)** for the full walkthrough.
 
@@ -88,4 +88,4 @@ Find **Spell Book** in Foundry's Module Browser, or paste this manifest URL:
 https://github.com/Sayshal/spell-book/releases/latest/download/module.json
 ```
 
-Questions? Ideas? Ping us on [Discord](https://discord.gg/PzzUwU9gdz) or check the [Wiki](https://wiki.3deathsaves.com/spell-book/).
+Questions? Ideas? Ping us on [Discord](https://3deathsaves.com/discord) or check the [Wiki](https://wiki.3deathsaves.com/spell-book/).
