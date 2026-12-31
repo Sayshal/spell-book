@@ -58,7 +58,7 @@ Because preparing your spells shouldn't feel like an IRS audit.
 - **Swap Allowances:** Per-class cantrip and spell swaps, credited on level up, at Ability Score Improvement levels, and after short or long rests. Unspent swaps carry over or expire.
 - **Change Reports:** Optional GM chat card listing the spells a player added or removed and any rule the change broke. World toggle with per-actor override.
 - **Troubleshooter:** GM diagnostic that generates a JSON report to paste into a GitHub issue or Discord.
-- **Light and dark themes:** Light uses the dnd5e parchment texture with copper accents.
+- **Themes:** Color presets and custom themes through 3DS:ATLAS.
 - **Macro pack:** Five ready-made macros ship in the module's compendium — quick access, slot tracker, scroll scanner, spells-not-in-lists, and flag purge.
 - **Spellcasting list notice:** Whispers the GM and the actor's owners when a spellcasting class resolves to no spell list.
 - **Sheet buttons:** Spell Book is added to the character sheet's spells tab, and Party Coordination to group sheets. Tidy5e sheets are supported where active.
