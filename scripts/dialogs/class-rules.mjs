@@ -2,7 +2,6 @@ import { CARRYOVER_MODES, ENFORCEMENT_MODES, FLAGS, LIST_KINDS, MODULE, RITUAL_C
 import { disambiguateListNames, getSpellListName, getSpellListPages, isSourceHiddenSpellList, syncGrantedSpellList } from '../data/_module.mjs';
 import { getPackTopLevelFolderName } from '../data/compendium-packs.mjs';
 import { ClassManager, RuleSet, SpellManager } from '../managers/_module.mjs';
-import { invalidateActorCaches } from '../utils/invalidation.mjs';
 import { buildDisplayGroups, saveDisplaySettings, wireSelectAll } from './details-customization.mjs';
 
 const { ApplicationV2, DialogV2, HandlebarsApplicationMixin } = foundry.applications.api;
@@ -445,9 +444,9 @@ export class ClassRules extends HandlebarsApplicationMixin(ApplicationV2) {
         }
       }
       flagUpdates[`flags.${MODULE.ID}.${FLAGS.CLASS_RULES}`] = classRules;
+      Object.assign(flagUpdates, RuleSet.getLapsedSwapUpdates(actor, classRules));
     }
     await actor.update(flagUpdates);
-    invalidateActorCaches(actor);
     this._saved = true;
     await this._onSave?.();
     ATLAS.log(3, `Class rules saved for ${actor.name}`);

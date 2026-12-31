@@ -78,7 +78,7 @@
           {{#each actorOwnedLists as |list|}}
             <li class="spell-list-item actor-owned-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -86,7 +86,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -104,7 +104,7 @@
           {{#each grantedLists as |list|}}
             <li class="spell-list-item actor-owned-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -112,7 +112,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -130,7 +130,7 @@
           {{#each customLists as |list|}}
             <li class="spell-list-item custom-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -138,7 +138,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -160,7 +160,7 @@
           {{#each mergedLists as |list|}}
             <li class="spell-list-item merged-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -168,7 +168,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -190,7 +190,7 @@
           {{#each modifiedLists as |list|}}
             <li class="spell-list-item modified-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -198,7 +198,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -219,7 +219,7 @@
     folderTooltip=(localize "SPELLBOOK.Manager.Tooltips.StandardListsFolder")}}
           {{#each standardLists as |list|}}
             <li class="spell-list-item" data-uuid="{{list.uuid}}" role="listitem" data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -227,7 +227,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>
@@ -249,7 +249,7 @@
           {{#each hiddenSpellLists as |list|}}
             <li class="spell-list-item hidden-list" data-uuid="{{list.uuid}}" role="listitem"
               data-tooltip-direction="RIGHT"
-              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{localize 'SPELLBOOK.Manager.ListTooltip.SpellCount' count=list.spellCount}}</div>">
+              data-tooltip-html="<div style='text-align:center;'><strong>{{list.name}}</strong><hr>{{list.pack}}<br>{{list.spellCountLabel}}</div>">
               <div class="list-item-header">
                 <div class="list-item-content" data-action="selectList" data-uuid="{{list.uuid}}">
                   <div class="list-name">
@@ -257,7 +257,7 @@
                     <span>{{list.name}}</span>
                   </div>
                   <div class="list-meta">
-                    <span class="spell-count">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.spellCount}}</span>
+                    <span class="spell-count">{{list.spellCountLabel}}</span>
                     <span class="meta-separator" aria-hidden="true">&bull;</span>
                     <span class="source">{{#if list.actorName}}{{list.actorName}}{{else}}{{list.pack}}{{/if}}</span>
                   </div>

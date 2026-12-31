@@ -119,7 +119,7 @@ export function onUpdateActor(actor, changes, _options, userId) {
   const prepared = keys.some((key) => key.startsWith(FLAGS.PREPARED_SPELLS_BY_CLASS) || key.startsWith(FLAGS.PREP_ALLOWANCE));
   if (!copied && !prepared) return;
   if (copied) WizardBook.invalidateCache(actor);
-  refreshOpenSpellBooks(actor);
+  refreshOpenSpellBooks(actor, { discard: Object.keys(flagChanges[FLAGS.PREPARED_SPELLS_BY_CLASS] ?? {}) });
 }
 
 /** Surface requests that were queued while no GM was connected. */
@@ -132,9 +132,10 @@ export function sweepPendingRequests() {
  * Refresh any open Spell Book window for an actor so a change made elsewhere shows immediately.
  * Resolves the app by its registered id; the class name is mangled in a built release.
  * @param {object} actor - The actor document
+ * @param {object} [options] - Reload options, see SpellBook#reloadAllClasses
  * @returns {void}
  */
-export function refreshOpenSpellBooks(actor) {
+export function refreshOpenSpellBooks(actor, options) {
   const app = foundry.applications.instances.get('player-spell-book');
-  if (app?.actor === actor) app.reloadAllClasses?.();
+  if (app?.actor === actor) app.reloadAllClasses?.(options);
 }

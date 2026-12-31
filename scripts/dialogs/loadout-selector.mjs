@@ -1,4 +1,5 @@
 import { FLAGS, HOOKS, MODULE, TEMPLATES } from '../constants.mjs';
+import { formatSpellCount } from '../data/_module.mjs';
 import { Loadouts, SpellManager } from '../managers/_module.mjs';
 import { detachedRenderOptions } from '../ui/_module.mjs';
 import { pruneStaleLoadout } from '../utils/stale-spells.mjs';
@@ -60,7 +61,7 @@ export class LoadoutSelector extends HandlebarsApplicationMixin(ApplicationV2) {
     const loadouts = Loadouts.getLoadouts(this.actor, this.classIdentifier);
     context.existingLoadouts = loadouts.map((l) => ({
       ...l,
-      spellCount: Array.isArray(l.spellConfiguration) ? l.spellConfiguration.length : 0,
+      spellCountLabel: formatSpellCount(Array.isArray(l.spellConfiguration) ? l.spellConfiguration.length : 0),
       formattedDate: l.updatedAt ? foundry.utils.timeSince(l.updatedAt) : null,
       spellList: LoadoutSelector.#buildSpellListTooltip(l.spellConfiguration)
     }));

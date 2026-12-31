@@ -14,7 +14,7 @@
       <div class="left-column">
         {{#if damageDistribution.length}}
           <div class="damage-analysis">
-            <h4>{{localize "DND5E.DamageTypes"}}</h4>
+            <h4>{{localize "DND5E.DAMAGE.FIELDS.damage.parts.FIELDS.types.label"}}</h4>
             <div class="damage-types">
               {{#each damageDistribution as |damageData|}}
                 <div class="damage-type-item" data-tooltip-html="{{{damageData.tooltipHtml}}}">

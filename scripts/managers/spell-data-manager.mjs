@@ -66,17 +66,19 @@ export class SpellDataManager {
    * @private
    */
   static async #getFullClassList(actor, classIdentifier) {
-    const cached = this.#getFromCache(actor, classIdentifier);
-    if (cached) return cached;
+    if (!this.#cache.has(actor)) this.#cache.set(actor, new Map());
+    // Hold this map across the awaits: an invalidation swaps it out, so a stale result is never cached
+    const actorCache = this.#cache.get(actor);
+    if (actorCache.has(classIdentifier)) return actorCache.get(classIdentifier);
     const spellUuids = await getClassSpellList(classIdentifier, actor);
     if (!spellUuids?.size) {
       ATLAS.log(3, 'No spell list assigned for class', { actorName: actor.name, classIdentifier });
-      this.#setCache(actor, classIdentifier, []);
+      actorCache.set(classIdentifier, []);
       return [];
     }
     const maxLevel = this._calculateMaxSpellLevel(actor, classIdentifier);
     const spells = await fetchSpellsByUuids(spellUuids, maxLevel);
-    if (spells.length) this.#setCache(actor, classIdentifier, spells);
+    if (spells.length) actorCache.set(classIdentifier, spells);
     ATLAS.log(3, 'Class spell list loaded', { actorName: actor.name, classIdentifier, count: spells.length, maxLevel });
     return spells;
   }
@@ -126,6 +128,7 @@ export class SpellDataManager {
   static invalidateAllCaches() {
     this.#cache = new WeakMap();
     RuleSet.invalidateAllCaches();
+    WizardBook.invalidateAllCaches();
     ATLAS.log(3, 'SpellDataManager: all caches invalidated');
   }
 
@@ -166,26 +169,5 @@ export class SpellDataManager {
     for (let i = 1; i <= maxPossibleLevel; i++) spells[`${spellcastingType}${i}`] = { level: i };
     actor.constructor.prepareSpellcastingSlots(spells, spellcastingType, progression, { actor });
     return Object.values(spells).reduce((max, s) => (s.max ? Math.max(max, s.level || 0) : max), 0);
-  }
-
-  /**
-   * @param {object} actor - The actor document
-   * @param {string} classIdentifier - The class identifier
-   * @returns {object[]|null} Cached spells or null
-   * @private
-   */
-  static #getFromCache(actor, classIdentifier) {
-    return this.#cache.get(actor)?.get(classIdentifier) ?? null;
-  }
-
-  /**
-   * @param {object} actor - The actor document
-   * @param {string} classIdentifier - The class identifier
-   * @param {object[]} spells - Spell documents to cache
-   * @private
-   */
-  static #setCache(actor, classIdentifier, spells) {
-    if (!this.#cache.has(actor)) this.#cache.set(actor, new Map());
-    this.#cache.get(actor).set(classIdentifier, spells);
   }
 }

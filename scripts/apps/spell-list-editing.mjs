@@ -1,5 +1,15 @@
 import { MODULE, SETTINGS, TEMPLATES } from '../constants.mjs';
-import { duplicateSpellList, ensureListRegistered, findAllSpellLists, getSpellListName, toggleDefaultClassList, toggleListForRegistry } from '../data/_module.mjs';
+import {
+  duplicateSpellList,
+  ensureListRegistered,
+  findAllSpellLists,
+  formatCount,
+  formatListCount,
+  formatSpellCount,
+  getSpellListName,
+  toggleDefaultClassList,
+  toggleListForRegistry
+} from '../data/_module.mjs';
 import { SpellComparison } from '../dialogs/_module.mjs';
 import { confirmDialog, createSpellIconLink, detachedRenderOptions } from '../ui/_module.mjs';
 
@@ -75,7 +85,7 @@ export class EditingController {
     app.selectedList.spellUuids.push(uuid);
     app.selectedList.spells.push(clone);
     app.selectedList.spellsByLevel = app._organizeSpellsByLevel(app.selectedList.spells);
-    app.render(false, { parts: ['content'] });
+    app.render(false, { parts: ['content', 'footer'] });
   }
 
   /**
@@ -98,7 +108,7 @@ export class EditingController {
     app.selectedList.spellUuids = app.selectedList.spellUuids.filter((u) => u !== uuid);
     app.selectedList.spells = app.selectedList.spells.filter((s) => s.uuid !== uuid && s.compendiumUuid !== uuid);
     app.selectedList.spellsByLevel = app._organizeSpellsByLevel(app.selectedList.spells);
-    app.render(false, { parts: ['content'] });
+    app.render(false, { parts: ['content', 'footer'] });
   }
 
   /**
@@ -341,9 +351,9 @@ export class EditingController {
     const total = addCount + removeCount;
     if (total === 0 || !app.selectedList || !app.selectedList) return;
     let msg = '';
-    if (addCount > 0 && removeCount > 0) msg = _loc('SPELLBOOK.Manager.BulkOps.ConfirmAddAndRemove', { addCount, removeCount });
-    else if (addCount > 0) msg = _loc('SPELLBOOK.Manager.BulkOps.ConfirmAdd', { count: addCount });
-    else msg = _loc('SPELLBOOK.Manager.BulkOps.ConfirmRemove', { count: removeCount });
+    if (addCount > 0 && removeCount > 0) msg = _loc('SPELLBOOK.Manager.BulkOps.PromptAddAndRemove', { added: formatSpellCount(addCount), removed: formatSpellCount(removeCount) });
+    else if (addCount > 0) msg = _loc('SPELLBOOK.Manager.BulkOps.PromptAdd', { spells: formatSpellCount(addCount) });
+    else msg = _loc('SPELLBOOK.Manager.BulkOps.PromptRemove', { spells: formatSpellCount(removeCount) });
     const confirmed = await confirmDialog({
       title: 'SPELLBOOK.Manager.BulkOps.ConfirmSave',
       content: msg,
@@ -372,7 +382,7 @@ export class EditingController {
     }
     app.selectedList.spellsByLevel = app._organizeSpellsByLevel(app.selectedList.spells);
     app._clearSelections();
-    ui.notifications.info(_loc('SPELLBOOK.Manager.BulkOps.Completed', { count: total }));
+    ui.notifications.info(_loc('SPELLBOOK.Manager.BulkOps.Processed', { spells: formatSpellCount(total) }));
     app.render(false, { parts: ['content', 'footer'] });
   }
 
@@ -380,29 +390,35 @@ export class EditingController {
    * Apply the selected spells' membership across every eligible list in one pass.
    * @param {SpellListManager} app - The parent spell-list-manager app
    * @param {string[]} spellUuids - The spells being assigned
-   * @param {string[]} targetUuids - List UUIDs the spells should end up on
+   * @param {Set<string>} targets - List UUIDs the spells should end up on
+   * @param {Set<string>} partials - List UUIDs to leave unchanged
    */
-  static async applySpellToLists(app, spellUuids, targetUuids) {
+  static async applySpellToLists(app, spellUuids, targets, partials) {
     if (!spellUuids.length) return;
-    const target = new Set(targetUuids);
     const membership = app.spellListMembership;
     const isStock = (list) => !list.isCustom && !list.isMerged && !list.isActorOwned;
     const plans = [];
     for (const list of app.availableLists) {
-      const wanted = target.has(list.uuid);
+      if (partials.has(list.uuid)) continue;
+      const wanted = targets.has(list.uuid);
       const adds = wanted ? spellUuids.filter((uuid) => !membership.get(uuid)?.has(list.uuid)) : [];
       const removes = wanted ? [] : spellUuids.filter((uuid) => membership.get(uuid)?.has(list.uuid));
       if (adds.length || removes.length) plans.push({ list, adds, removes });
     }
     if (!plans.length) return;
-    const addCount = plans.reduce((total, plan) => total + plan.adds.length, 0);
-    const removeCount = plans.reduce((total, plan) => total + plan.removes.length, 0);
+    const summarize = (key) => {
+      const changed = plans.filter((plan) => plan[key].length);
+      return { count: changed.length, lists: formatListCount(changed.length), spells: formatSpellCount(new Set(changed.flatMap((plan) => plan[key])).size) };
+    };
+    const added = summarize('adds');
+    const removed = summarize('removes');
     const duplicating = plans.filter((plan) => isStock(plan.list)).length;
     let msg = '';
-    if (addCount && removeCount) msg = _loc('SPELLBOOK.Manager.SpellFirst.ConfirmAddAndRemove', { addCount, removeCount });
-    else if (addCount) msg = _loc('SPELLBOOK.Manager.SpellFirst.ConfirmAdd', { count: addCount });
-    else msg = _loc('SPELLBOOK.Manager.SpellFirst.ConfirmRemove', { count: removeCount });
-    if (duplicating) msg += ` ${_loc('SPELLBOOK.Manager.SpellFirst.ConfirmDuplicate', { count: duplicating })}`;
+    if (added.count && removed.count) {
+      msg = _loc('SPELLBOOK.Manager.SpellFirst.PromptAddAndRemove', { addedSpells: added.spells, addedLists: added.lists, removedSpells: removed.spells, removedLists: removed.lists });
+    } else if (added.count) msg = _loc('SPELLBOOK.Manager.SpellFirst.PromptAdd', added);
+    else msg = _loc('SPELLBOOK.Manager.SpellFirst.PromptRemove', removed);
+    if (duplicating) msg += ` ${formatCount('SPELLBOOK.Manager.SpellFirst.Duplicates', duplicating)}`;
     const confirmed = await confirmDialog({
       title: 'SPELLBOOK.Manager.SpellFirst.ConfirmTitle',
       content: msg,
@@ -447,8 +463,8 @@ export class EditingController {
     app.availableLists = await findAllSpellLists();
     app.buildSpellListMembership();
     app.seedSpellListTargets();
-    if (failed.length) ui.notifications.warn(_loc('SPELLBOOK.Manager.SpellFirst.PartialFailure', { count: failed.length, names: failed.join(', ') }));
-    if (applied) ui.notifications.info(_loc('SPELLBOOK.Manager.SpellFirst.Completed', { count: applied }));
+    if (failed.length) ui.notifications.warn(_loc('SPELLBOOK.Manager.SpellFirst.NotUpdated', { lists: formatListCount(failed.length), names: failed.join(', ') }));
+    if (applied) ui.notifications.info(_loc('SPELLBOOK.Manager.SpellFirst.Updated', { lists: formatListCount(applied) }));
     app.render(false, { parts: ['sidebar', 'content', 'footer'] });
   }
 

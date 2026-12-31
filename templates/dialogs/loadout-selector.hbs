@@ -36,7 +36,7 @@
               <span class="loadout-name">{{loadout.name}}</span>
               {{#if loadout.description}}<span class="loadout-description">{{loadout.description}}</span>{{/if}}
               <span class="loadout-meta">
-                <span>{{localize "SPELLBOOK.Loadouts.SpellCount" count=loadout.spellCount}}</span>
+                <span>{{loadout.spellCountLabel}}</span>
                 {{#if loadout.formattedDate}}
                   <span>{{localize "SPELLBOOK.Loadouts.LastUpdated" date=loadout.formattedDate}}</span>
                 {{/if}}

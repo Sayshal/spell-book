@@ -3,7 +3,6 @@ import { parseClassSpellKey } from '../data/class-spell-key.mjs';
 import { getClassSpellList } from '../data/spell-list-resolver.mjs';
 import { syncGrantedSpellList } from '../data/custom-lists.mjs';
 import { getDefaultClassLists } from '../data/spell-list-registry.mjs';
-import { invalidateActorCaches } from '../utils/invalidation.mjs';
 import { ClassManager } from './class-manager.mjs';
 import { SpellDataManager } from './spell-data-manager.mjs';
 import { SpellManager } from './spell-manager.mjs';
@@ -146,8 +145,7 @@ export class RuleSet {
       }
     }
     classRules[classIdentifier] = nextRules;
-    await actor.setFlag(MODULE.ID, FLAGS.CLASS_RULES, classRules);
-    invalidateActorCaches(actor);
+    await actor.update({ [`flags.${MODULE.ID}.${FLAGS.CLASS_RULES}`]: classRules, ...RuleSet.getLapsedSwapUpdates(actor, classRules) });
     ATLAS.log(3, `Class rules updated successfully`, { actorName: actor.name, classIdentifier });
     return true;
   }
@@ -228,6 +226,41 @@ export class RuleSet {
   }
 
   /**
+   * What earns swaps under a class's rules.
+   * @private
+   * @param {object} rules - The class rules
+   * @returns {{spell: object[], cantrip: object[]}} Triggers per kind, each `{mode, count, minLevel}`
+   */
+  static #getTriggers(rules) {
+    const triggers = { spell: [], cantrip: [] };
+    if (rules.spellSwapping && rules.spellSwapping !== SWAP_MODES.NONE) triggers.spell.push({ mode: rules.spellSwapping, count: rules.spellSwapCount, minLevel: 0 });
+    const extra = rules.extraSpellSwap;
+    if (extra?.mode && extra.mode !== SWAP_MODES.NONE) triggers.spell.push({ mode: extra.mode, count: extra.count ?? 0, minLevel: extra.minLevel ?? 0 });
+    if (rules.cantripSwapping && rules.cantripSwapping !== SWAP_MODES.NONE) triggers.cantrip.push({ mode: rules.cantripSwapping, count: rules.cantripSwapCount, minLevel: 0 });
+    return triggers;
+  }
+
+  /**
+   * Update data that clears an actor's unspent swaps when new class rules no longer have the trigger that earned them.
+   * @param {object} actor - The actor document
+   * @param {Object<string, object>} classRules - The class rules about to be saved, keyed by class identifier
+   * @returns {object} Flag updates to merge into the save
+   */
+  static getLapsedSwapUpdates(actor, classRules) {
+    const allowances = actor.getFlag(MODULE.ID, FLAGS.PREP_ALLOWANCE) ?? {};
+    const updates = {};
+    for (const [classId, stored] of Object.entries(classRules)) {
+      const triggers = RuleSet.#getTriggers({ ...RuleSet.getClassDefaults(actor, classId, RuleSet.getEffectiveRuleSet()), ...stored });
+      for (const kind of Object.keys(triggers)) {
+        for (const [mode, left] of Object.entries(allowances[classId]?.[kind] ?? {})) {
+          if (left && !triggers[kind].some((t) => t.mode === mode)) updates[`flags.${MODULE.ID}.${FLAGS.PREP_ALLOWANCE}.${classId}.${kind}.${mode}`] = 0;
+        }
+      }
+    }
+    return updates;
+  }
+
+  /**
    * Compile class rules and system data into the referee's policy for one class.
    * @param {object} actor - The actor document
    * @param {string} classIdentifier - The class identifier
@@ -239,11 +272,7 @@ export class RuleSet {
     if (!classItem) return null;
     const rules = RuleSet.getClassRules(actor, classIdentifier);
     const level = classItem.system?.levels ?? 0;
-    const triggers = { spell: [], cantrip: [] };
-    if (rules.spellSwapping && rules.spellSwapping !== SWAP_MODES.NONE) triggers.spell.push({ mode: rules.spellSwapping, count: rules.spellSwapCount, minLevel: 0 });
-    const extra = rules.extraSpellSwap;
-    if (extra?.mode && extra.mode !== SWAP_MODES.NONE) triggers.spell.push({ mode: extra.mode, count: extra.count ?? 0, minLevel: extra.minLevel ?? 0 });
-    if (rules.cantripSwapping && rules.cantripSwapping !== SWAP_MODES.NONE) triggers.cantrip.push({ mode: rules.cantripSwapping, count: rules.cantripSwapCount, minLevel: 0 });
+    const triggers = RuleSet.#getTriggers(rules);
     const schoolRule = rules.schoolRestriction;
     const school = schoolRule?.schools?.length ? { schools: [...schoolRule.schools], offSchoolAllowed: (schoolRule.offSchoolAt ?? []).filter((at) => at <= level).length } : null;
     const isWizard = ClassManager.getWizardEnabledClasses(actor).some((w) => w.identifier === classIdentifier);
@@ -273,13 +302,13 @@ export class RuleSet {
    * @returns {Promise<{listUuids: Set<string>, bookUuids: Set<string>|null}>} List membership
    */
   static async #getPolicyLists(actor, classIdentifier, isWizard) {
-    const cached = this.#policyLists.get(actor)?.get(classIdentifier);
-    if (cached) return cached;
+    if (!this.#policyLists.has(actor)) this.#policyLists.set(actor, new Map());
+    const actorCache = this.#policyLists.get(actor);
+    if (actorCache.has(classIdentifier)) return actorCache.get(classIdentifier);
     const listUuids = await getClassSpellList(classIdentifier, actor);
     const bookUuids = isWizard ? new Set(await WizardBook.getWizardSpellbook(actor, classIdentifier)) : null;
     const lists = { listUuids, bookUuids };
-    if (!this.#policyLists.has(actor)) this.#policyLists.set(actor, new Map());
-    this.#policyLists.get(actor).set(classIdentifier, lists);
+    actorCache.set(classIdentifier, lists);
     return lists;
   }
 

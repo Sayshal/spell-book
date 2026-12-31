@@ -1,8 +1,8 @@
 import { onAssistAdvancement, promptPendingAssist, SpellBook, SpellListManager } from './apps/_module.mjs';
-import { HOOKS, MODULE, PACK, QUERIES, SETTINGS, SWAP_MODES } from './constants.mjs';
+import { HOOKS, MODULE, QUERIES, SETTINGS, SWAP_MODES } from './constants.mjs';
 import { ensureUserSpellDataPages, invalidateTargetUserCache, invalidateUserSpellDataCache } from './data/_module.mjs';
 import { initializePeddler, onRenderScrollPurchase, onSpellLearned, onTidy5eGroupSheetRender, onTidy5eQuadroneRender, onTidy5eRender, registerDowntimeNote } from './integrations/_module.mjs';
-import { SpellDataManager, SpellManager } from './managers/_module.mjs';
+import { SpellManager } from './managers/_module.mjs';
 import {
   onAdvancementComplete,
   onRenderSpellcastingNotice,
@@ -12,7 +12,20 @@ import {
   onSpellcastingRulesUpdate
 } from './managers/spellcasting-notice.mjs';
 import { DescriptionInjector } from './ui/_module.mjs';
-import { invalidateActorCaches, onActorSheetRender, onCompendiumDirectoryRender, onGroupActorRender, onRenderPrepApproval, onRestCompleted, onRestSwapQuery, onUpdateActor } from './utils/_module.mjs';
+import {
+  invalidateActorCaches,
+  invalidateSpellPage,
+  onActorRulesUpdate,
+  onActorSheetRender,
+  onCompendiumDirectoryRender,
+  onGroupActorRender,
+  onRenderPrepApproval,
+  onRestCompleted,
+  onRestSwapQuery,
+  onUpdateActor,
+  onUpdateCompendium,
+  reindexSpellPage
+} from './utils/_module.mjs';
 
 /** Register all hooks for the Spell Book module. */
 export function registerHooks() {
@@ -28,16 +41,16 @@ export function registerHooks() {
     Hooks.on('renderTidy5eCharacterSheetQuadrone', onTidy5eQuadroneRender);
     Hooks.on('renderTidy5eGroupSheetQuadrone', onTidy5eGroupSheetRender);
   }
-  const isSpellListPage = (page) => page.type === 'spells' && page.parent?.pack === PACK.SPELLS;
-  Hooks.on('createJournalEntryPage', (page) => {
-    if (isSpellListPage(page)) SpellDataManager.invalidateAllCaches();
+  for (const action of ['create', 'update', 'delete']) Hooks.on(`${action}JournalEntryPage`, reindexSpellPage);
+  Hooks.on('createJournalEntryPage', (page, _options, userId) => invalidateSpellPage(page, userId));
+  Hooks.on('updateJournalEntryPage', (page, changes, _options, userId) => {
+    if (changes.system?.spells || changes.system?.identifier || changes.flags) invalidateSpellPage(page, userId);
   });
-  Hooks.on('updateJournalEntryPage', (page, changes) => {
-    if (isSpellListPage(page) && (changes.system?.spells || changes.system?.identifier || changes.flags)) SpellDataManager.invalidateAllCaches();
+  Hooks.on('deleteJournalEntryPage', (page, _options, userId) => invalidateSpellPage(page, userId));
+  Hooks.on('deleteJournalEntry', (journal, _options, userId) => {
+    for (const page of journal.pages) invalidateSpellPage(page, userId);
   });
-  Hooks.on('deleteJournalEntryPage', (page) => {
-    if (isSpellListPage(page)) SpellDataManager.invalidateAllCaches();
-  });
+  Hooks.on('updateCompendium', onUpdateCompendium);
   Hooks.on('updateItem', DescriptionInjector.onUpdateItem.bind(DescriptionInjector));
   Hooks.on('createItem', DescriptionInjector.onCreateItem.bind(DescriptionInjector));
   Hooks.on('createItem', onSpellcastingItemCreate);
@@ -73,6 +86,7 @@ export function registerHooks() {
   });
   Hooks.on('renderChatMessageHTML', onRenderSpellcastingNotice);
   Hooks.on('renderChatMessageHTML', onRenderPrepApproval);
+  Hooks.on('updateActor', onActorRulesUpdate);
   Hooks.on('updateActor', onUpdateActor);
   Hooks.on('updateActor', onSpellcastingRulesUpdate);
   Hooks.on('deleteActor', onSpellcastingActorDelete);

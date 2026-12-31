@@ -5,6 +5,8 @@ import {
   findAllSpellLists,
   findDuplicateSpellList,
   formatActivationLabel,
+  formatListCount,
+  formatSpellCount,
   getClassPacks,
   getPackTopLevelFolderName,
   getSpellListName,
@@ -111,6 +113,9 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
 
   /** @type {Set<string>} List UUIDs ticked for the selected spell in spell-first mode. */
   spellListTargets = new Set();
+
+  /** @type {Set<string>} List UUIDs holding only some of the selected spells, left unchanged unless clicked. */
+  spellListPartials = new Set();
 
   /** @type {Map<string, Set<string>>} Reverse index of spell UUID to the list UUIDs holding it. */
   spellListMembership = new Map();
@@ -333,40 +338,44 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
   async #addSpellFirstContext(context) {
     if (!this.spellListMembership.size && this.availableLists.length) this.buildSpellListMembership();
     this.#addFilteredSpellsContext(context);
-    const selected = [...this.selectedSpellUuids];
+    const selectedCount = this.selectedSpellUuids.size;
     const candidates = CreationController.getSpellListCandidates(this);
-    const stateFor = (listUuid) => {
-      if (!selected.length) return 'none';
-      const held = selected.filter((uuid) => this.spellListMembership.get(uuid)?.has(listUuid)).length;
-      return held === 0 ? 'none' : held === selected.length ? 'all' : 'some';
-    };
     const KINDS = {
       standard: { icon: 'fas fa-scroll', tooltip: 'SPELLBOOK.Manager.SpellFirst.KindStandard' },
       custom: { icon: 'fas fa-magic', tooltip: 'SPELLBOOK.Manager.SpellFirst.KindCustom' },
       merged: { icon: 'fas fa-code-merge', tooltip: 'SPELLBOOK.Manager.SpellFirst.KindMerged' },
       actorOwned: { icon: 'fas fa-user', tooltip: 'SPELLBOOK.Manager.SpellFirst.KindActor' }
     };
-    const toRow = (list, kind) => {
-      const state = stateFor(list.uuid);
-      return {
-        uuid: list.uuid,
-        name: list.name,
-        count: list.spellCount ?? list.system?.spells?.size ?? 0,
-        isTargeted: this.spellListTargets.has(list.uuid),
-        isPartial: state === 'some',
-        icon: KINDS[kind].icon,
-        iconTooltip: _loc(KINDS[kind].tooltip)
-      };
-    };
+    const toRow = (list, kind) => ({
+      uuid: list.uuid,
+      name: list.name,
+      countLabel: list.spellCountLabel,
+      isTargeted: this.spellListTargets.has(list.uuid),
+      isPartial: this.spellListPartials.has(list.uuid),
+      icon: KINDS[kind].icon,
+      iconTooltip: _loc(KINDS[kind].tooltip)
+    });
     const kinds = this.hideActorSpellbooks ? Object.keys(KINDS).filter((kind) => kind !== 'actorOwned') : Object.keys(KINDS);
     const lists = kinds.flatMap((kind) => candidates[kind].map((list) => toRow(list, kind))).sort((a, b) => a.name.localeCompare(b.name));
-    const targetsChanged = lists.some((row) => row.isTargeted !== (stateFor(row.uuid) === 'all'));
+    const targetsChanged = lists.some((row) => {
+      const held = this.#countHeldSpells(row.uuid);
+      return !row.isPartial && held !== (row.isTargeted ? selectedCount : 0);
+    });
     context.spellFirst = {
       lists,
-      selectedCount: selected.length,
+      selectedCount,
       listCount: lists.length,
-      canApply: selected.length > 0 && targetsChanged
+      canApply: selectedCount > 0 && targetsChanged
     };
+  }
+
+  /**
+   * Count how many of the selected spells a list holds.
+   * @param {string} listUuid - The spell list page UUID
+   * @returns {number} Number of selected spells on the list
+   */
+  #countHeldSpells(listUuid) {
+    return [...this.selectedSpellUuids].filter((uuid) => this.spellListMembership.get(uuid)?.has(listUuid)).length;
   }
 
   /**
@@ -393,7 +402,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
     const checkIcon = spell.isSelectedForAdd ? 'fa-solid fa-square-check' : 'fa-regular fa-square';
     const iconHtml = selectable ? `<i class="${checkIcon}" aria-hidden="true"></i>` : `<i class="fas fa-plus" aria-hidden="true"></i>`;
     const action = spellFirst ? 'selectSpellForLists' : 'addSpell';
-    const countBadge = spellFirst ? `<span class="spell-list-count">${spell.listCount ?? 0}</span>` : '';
+    const countBadge = spellFirst ? `<span class="spell-list-count" data-tooltip="${foundry.utils.escapeHTML(spell.listCountTooltip)}">${spell.listCount}</span>` : '';
     return `<li class="${classes.join(' ')}" data-uuid="${spell.uuid}"${spellFirst ? '' : ' draggable="true"'}>
       <div class="spell-name">${spell.enrichedIcon ?? ''}<div class="name-stacked"><span class="title">${nameEscaped}</span><span class="subtitle">${spell.formattedDetails ?? ''}</span></div></div>
       ${compareIcon}${countBadge}
@@ -587,6 +596,8 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
     processed.isDefaultList = processed.canBeDefault && isDefaultClassList(this.selectedList.document);
     processed.isActorOwned = !!flags.actorId;
     processed.spellCount = processed.spells?.length ?? 0;
+    processed.spellCountLabel = formatSpellCount(processed.spellCount);
+    processed.missingCount = processed.isLoadingSpells ? 0 : processed.spellUuids.length - processed.spellCount;
     if (processed.spells?.length) {
       const sources = new Set();
       for (const spell of processed.spells) {
@@ -654,13 +665,15 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
   #enrichSpellForDisplay(spell) {
     if (!spell.enrichedIcon) spell.enrichedIcon = createSpellIconLink(spell);
     if (!spell.formattedDetails) spell.formattedDetails = buildGMMetadata(spell, this.enabledElements);
+    const listCount = this.spellListMembership.get(spell.uuid)?.size ?? 0;
     return {
       ...spell,
       showCompare: !!this.enabledElements?.has('compare'),
       isInComparison: this.comparisonSet.has(spell.uuid),
       showCompareLink: true,
       isSelectedForAdd: this.sidebarMode === 'spells' ? this.selectedSpellUuids.has(spell.uuid) : this.selectionMode ? this.selectedToAdd.has(spell.uuid) : false,
-      listCount: this.spellListMembership.get(spell.uuid)?.size ?? 0
+      listCount,
+      listCountTooltip: this.sidebarMode === 'spells' ? _loc('SPELLBOOK.Manager.SpellFirst.OnListCount', { lists: formatListCount(listCount) }) : ''
     };
   }
 
@@ -1137,7 +1150,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
       if (!this.selectionMode) return;
       if (event.key === 'Escape') {
         this._clearSelections();
-        this.render(false, { parts: ['content'] });
+        this.render(false, { parts: ['content', 'footer'] });
         event.preventDefault();
       }
     });
@@ -1292,6 +1305,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
     if (this.sidebarMode === 'spells') {
       this.selectedSpellUuids = new Set();
       this.spellListTargets = new Set();
+      this.spellListPartials = new Set();
       this.buildSpellListMembership();
     }
     this.render(false, { parts: ['sidebar', 'content', 'footer'] });
@@ -1319,19 +1333,22 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
   }
 
   /**
-   * Tick every list that already holds all of the selected spells.
+   * Tick every list that already holds all of the selected spells, and mark those that hold only some.
    * @private
    */
   seedSpellListTargets() {
-    const selected = [...this.selectedSpellUuids];
     this.spellListTargets = new Set();
-    if (!selected.length) return;
-    const shared = selected.map((uuid) => this.spellListMembership.get(uuid) ?? new Set());
-    for (const listUuid of shared[0]) if (shared.every((set) => set.has(listUuid))) this.spellListTargets.add(listUuid);
+    this.spellListPartials = new Set();
+    for (const { uuid } of this.availableLists) {
+      const held = this.#countHeldSpells(uuid);
+      if (!held) continue;
+      if (held === this.selectedSpellUuids.size) this.spellListTargets.add(uuid);
+      else this.spellListPartials.add(uuid);
+    }
   }
 
   /**
-   * Tick or untick one target list for the selected spell.
+   * Tick or untick one target list for the selected spells. A list holding only some of them goes from marked to ticked, unticked and back.
    * @this {SpellListManager}
    * @param {Event} _event - The triggering event
    * @param {HTMLElement} target - The element carrying data-uuid
@@ -1339,7 +1356,9 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
   static #onToggleSpellListTarget(_event, target) {
     const uuid = target.dataset.uuid;
     if (!uuid) return;
+    const held = this.#countHeldSpells(uuid);
     if (this.spellListTargets.has(uuid)) this.spellListTargets.delete(uuid);
+    else if (!this.spellListPartials.delete(uuid) && held > 0 && held < this.selectedSpellUuids.size) this.spellListPartials.add(uuid);
     else this.spellListTargets.add(uuid);
     this.render(false, { parts: ['content', 'footer'] });
   }
@@ -1349,7 +1368,7 @@ export class SpellListManager extends HandlebarsApplicationMixin(ApplicationV2) 
    * @this {SpellListManager}
    */
   static async #onApplySpellLists() {
-    await EditingController.applySpellToLists(this, [...this.selectedSpellUuids], [...this.spellListTargets]);
+    await EditingController.applySpellToLists(this, [...this.selectedSpellUuids], this.spellListTargets, this.spellListPartials);
   }
 
   /**

@@ -338,6 +338,13 @@ export class WizardBook {
     ATLAS.log(3, 'WizardBook cache invalidated', { actorName: actor.name });
   }
 
+  /** Drop every actor's cached spellbook, e.g. when a spellbook page changes. */
+  static invalidateAllCaches() {
+    this.#journalCache = new WeakMap();
+    this.#spellbookCache = new WeakMap();
+    ATLAS.log(3, 'WizardBook: all caches invalidated');
+  }
+
   /**
    * Find the actor's spellbook journal for a class in the custom pack.
    * @param {object} actor - The actor document

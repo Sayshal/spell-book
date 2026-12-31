@@ -179,7 +179,7 @@
                     </div>
                   </div>
                   <span class="spell-list-count"
-                    data-tooltip="{{localize 'SPELLBOOK.Manager.SpellFirst.OnLists' count=spell.listCount}}">{{spell.listCount}}</span>
+                    data-tooltip="{{spell.listCountTooltip}}">{{spell.listCount}}</span>
                   <button type="button" class="add-spell select-toggle" data-action="selectSpellForLists"
                     data-uuid="{{spell.uuid}}"
                     data-tooltip="{{localize 'SPELLBOOK.Manager.SpellFirst.SelectSpell' name=spell.name}}">
@@ -206,7 +206,7 @@
                 <li class="spell-item spell-first-target{{#if list.isTargeted}} selected{{/if}}"
                   data-uuid="{{list.uuid}}">
                   <button type="button" class="select-toggle" data-action="toggleSpellListTarget"
-                    data-uuid="{{list.uuid}}" aria-pressed="{{#if list.isTargeted}}true{{else}}false{{/if}}"
+                    data-uuid="{{list.uuid}}" aria-pressed="{{#if list.isTargeted}}true{{else if list.isPartial}}mixed{{else}}false{{/if}}"
                     {{#unless @root.spellFirst.selectedCount}}disabled{{/unless}}>
                     <i class="{{#if list.isTargeted}}fa-solid fa-square-check{{else}}{{#if list.isPartial}}fa-solid fa-square-minus{{else}}fa-regular fa-square{{/if}}{{/if}}"
                       aria-hidden="true"></i>
@@ -215,7 +215,7 @@
                     <div class="name-stacked">
                       <span class="title">{{list.name}}</span>
                       <span
-                        class="subtitle">{{localize "SPELLBOOK.Manager.ListTooltip.SpellCount" count=list.count}}</span>
+                        class="subtitle">{{list.countLabel}}</span>
                     </div>
                   </div>
                   <i class="{{list.icon}} spell-first-kind-icon" aria-hidden="true"

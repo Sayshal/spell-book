@@ -41,7 +41,10 @@ export function registerSettings() {
       choices: { [RULE_SETS.LEGACY]: 'SPELLBOOK.Settings.SpellcastingRuleSet.Legacy', [RULE_SETS.MODERN]: 'SPELLBOOK.Settings.SpellcastingRuleSet.Modern' },
       initial: RULE_SETS.LEGACY
     }),
-    onChange: () => RuleSet.invalidateAllCaches()
+    onChange: () => {
+      RuleSet.invalidateAllCaches();
+      SpellManager.invalidateAllCaches();
+    }
   });
   register(SETTINGS.NOTIFY_GM_ON_SPELL_CHANGES, {
     name: 'SPELLBOOK.Settings.NotifyGmOnSpellChanges.Name',
@@ -128,7 +131,8 @@ export function registerSettings() {
     hint: 'SPELLBOOK.Settings.CantripScaleValues.Hint',
     scope: 'world',
     config: true,
-    type: new StringField({ initial: 'cantrips-known, cantrips' })
+    type: new StringField({ initial: 'cantrips-known, cantrips' }),
+    onChange: () => SpellManager.invalidateAllCaches()
   });
   register(SETTINGS.REGISTRY_ENABLED_LISTS, { scope: 'world', config: false, type: new ArrayField(new StringField()) });
   register(SETTINGS.DEFAULT_CLASS_LISTS, { scope: 'world', config: false, type: new ObjectField({ initial: {} }) });

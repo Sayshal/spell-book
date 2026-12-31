@@ -19,26 +19,19 @@ export const DEFAULT_FILTER_STATE = Object.freeze({
   source: ''
 });
 
-/** @type {object|null} Cached filter state */
-let cachedState = null;
-
-/** @type {AbortController|null} Event listener controller for cleanup */
-let abortController = null;
-
 /**
- * Read the current filter state from the DOM, using the cache if valid.
+ * Read the current filter state from the DOM.
  * @param {HTMLElement} formElement - The filter form/container element
  * @returns {object} The current filter state
  */
 export function getFilterState(formElement) {
-  if (cachedState) return cachedState;
   if (!formElement) return { ...DEFAULT_FILTER_STATE };
   const properties = {};
   for (const btn of formElement.querySelectorAll('.prop-toggle[data-filter-prop]')) {
     const state = btn.dataset.state;
     if (state === 'include' || state === 'exclude') properties[btn.dataset.filterProp] = state;
   }
-  cachedState = {
+  return {
     name: formElement.querySelector('[name="filter-name"]')?.value || '',
     minLevel: formElement.querySelector('[name="filter-min-level"]')?.value || '',
     maxLevel: formElement.querySelector('[name="filter-max-level"]')?.value || '',
@@ -57,49 +50,4 @@ export function getFilterState(formElement) {
     target: formElement.querySelector('[name="filter-target"]')?.value || '',
     source: formElement.querySelector('[name="filter-source"]')?.value || ''
   };
-  ATLAS.log(3, 'Filter state read from DOM');
-  return cachedState;
-}
-
-/**
- * Clear the cached filter state, forcing a re-read on next access.
- */
-export function clearFilterState() {
-  cachedState = null;
-  ATLAS.log(3, 'Filter cache cleared');
-}
-
-/**
- * Bind reactive invalidation listeners to a filter container.
- * @param {HTMLElement} filterContainer - The filter container element
- */
-export function bindFilterListeners(filterContainer) {
-  unbindFilterListeners();
-  abortController = new AbortController();
-  const opts = { signal: abortController.signal };
-  filterContainer.addEventListener(
-    'input',
-    () => {
-      cachedState = null;
-    },
-    opts
-  );
-  filterContainer.addEventListener(
-    'change',
-    () => {
-      cachedState = null;
-    },
-    opts
-  );
-  ATLAS.log(3, 'Filter listeners bound');
-}
-
-/**
- * Remove reactive invalidation listeners.
- */
-export function unbindFilterListeners() {
-  if (abortController) {
-    abortController.abort();
-    abortController = null;
-  }
 }

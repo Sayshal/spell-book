@@ -14,8 +14,14 @@
       {{#if selectedList}}
         <span class="spell-count-stat">
           <i class="fas fa-magic" aria-hidden="true"></i>
-          {{localize "SPELLBOOK.Manager.Status.SpellCount" count=selectedList.spellCount}}
+          {{selectedList.spellCountLabel}}
         </span>
+        {{#if selectedList.missingCount}}
+          <span class="source-hidden-stat" data-tooltip="{{localize 'SPELLBOOK.Manager.Footer.NotFoundTooltip'}}">
+            <i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+            {{localize "SPELLBOOK.Manager.Footer.NotFound" count=selectedList.missingCount}}
+          </span>
+        {{/if}}
       {{else}}
         {{#if totalSpellCount}}
           <span class="total-spells-stat">

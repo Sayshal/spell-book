@@ -89,3 +89,31 @@ export function getTargetUserId(actor) {
   if (actor?.id) targetUserIdCache.set(actor.id, targetUserId);
   return targetUserId;
 }
+
+/**
+ * Localize a count with its plural form.
+ * @param {string} key - Lang key holding the plural forms
+ * @param {number} count - The count
+ * @returns {string} Localized count
+ */
+export function formatCount(key, count) {
+  return _loc(`${key}.${game.i18n.pluralRules.select(count)}`, { count });
+}
+
+/**
+ * Format a number of spells, e.g. "1 spell".
+ * @param {number} count - Number of spells
+ * @returns {string} Localized count
+ */
+export function formatSpellCount(count) {
+  return formatCount('SPELLBOOK.UI.SpellCount', count);
+}
+
+/**
+ * Format a number of spell lists, e.g. "1 list".
+ * @param {number} count - Number of spell lists
+ * @returns {string} Localized count
+ */
+export function formatListCount(count) {
+  return formatCount('SPELLBOOK.UI.ListCount', count);
+}

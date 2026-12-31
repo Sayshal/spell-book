@@ -1,4 +1,5 @@
 import { FLAGS, FOLDER_TYPES, LIST_KINDS, MODULE, PACK, SETTINGS, SOURCE_PREFIXES, SPELL_LIST_TYPES } from '../constants.mjs';
+import { formatSpellCount } from './helpers.mjs';
 import { ensureListRegistered } from './spell-list-registry.mjs';
 
 /** @type {Object<string, string>} Source labels shown in place of the pack title for custom pack list kinds */
@@ -484,6 +485,7 @@ function harvestPackLists(pack, pages, lists, isCustomPack) {
       packageName: pack.metadata.packageName,
       system: page.system,
       spellCount: page.system?.spells?.length ?? 0,
+      spellCountLabel: formatSpellCount(page.system?.spells?.length ?? 0),
       identifier: page.system?.identifier,
       isCustom: flags[FLAGS.KIND] === LIST_KINDS.CUSTOM,
       isGranted: flags[FLAGS.KIND] === LIST_KINDS.GRANTED,

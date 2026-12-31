@@ -38,15 +38,26 @@ export async function removeSpellFromActorFavorites(spellUuid, actor) {
 }
 
 /**
+ * Get the actor's spell items that are in actor.system.favorites.
+ * @param {object} actor - The actor to check
+ * @returns {object[]} Favorited spell items
+ */
+export function getActorFavoriteSpells(actor) {
+  const favoriteIds = new Set((actor.system.favorites || []).map((fav) => fav.id));
+  return actor.itemTypes.spell.filter((spell) => favoriteIds.has(`.Item.${spell.id}`));
+}
+
+/**
  * Find an actor's spell item by UUID with enhanced matching.
  * @param {string} spellUuid - The spell UUID to find
  * @param {object} actor - The actor to search
+ * @param {object[]} [spells] - Spell items to match against, all of the actor's by default
  * @returns {object|null} The actor's spell item or null
  */
-export function findActorSpellByUuid(spellUuid, actor) {
+export function findActorSpellByUuid(spellUuid, actor, spells = actor.itemTypes.spell) {
   let spell = actor.items.get(spellUuid);
   if (spell?.type === 'spell') return spell;
-  spell = actor.itemTypes.spell.find((s) => {
+  spell = spells.find((s) => {
     if (s._stats?.compendiumSource === spellUuid || s.uuid === spellUuid) return true;
     const parsed = foundry.utils.parseUuid(spellUuid);
     if (parsed.collection) {

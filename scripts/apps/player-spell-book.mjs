@@ -21,16 +21,15 @@ import { refreshChrisPremades } from '../integrations/chris-premades.mjs';
 import { ClassManager, Loadouts, PartyMode, RuleSet, SpellDataManager, SpellManager, WizardBook } from '../managers/_module.mjs';
 import {
   addSpellToActorFavorites,
-  bindFilterListeners,
-  clearFilterState,
   createSpellIconLink,
   detachedRenderOptions,
   enrichSingleSpell,
   extractSpellFilterData,
+  findActorSpellByUuid,
+  getActorFavoriteSpells,
   getEnabledPlayerElements,
   getFilterState,
-  removeSpellFromActorFavorites,
-  unbindFilterListeners
+  removeSpellFromActorFavorites
 } from '../ui/_module.mjs';
 import { requestCopyApproval } from '../utils/copy-approval.mjs';
 import { requestPrepApproval } from '../utils/prep-approval.mjs';
@@ -87,7 +86,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @override */
   static TABS = { primary: { tabs: [], initial: null } };
 
-  /** @type {Map<string, { results: object[], allResults: object[], resultIndex: number, loaded: boolean }>} Per-class runtime state */
+  /** @type {Map<string, { allResults: object[], elements: Map<object, HTMLElement>, loaded: boolean }>} Per-class runtime state; only `loaded: false` while a tab's data is fetched */
   #state = new Map();
 
   /** @type {object|null} Filter dropdown options gathered from the loaded class tabs */
@@ -232,6 +231,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     if (this.tabGroups.primary !== classId) this.changeTab(classId, 'primary');
     this.#pendingChanges.set(classId, changes);
     this.#restorePendingChanges(classId);
+    this.#applyResultVisibility(classId);
     this.#renderReceipt(classId);
   }
 
@@ -350,8 +350,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     if (group === 'primary') this.#savePendingChanges();
     super.changeTab(tab, group, options);
     if (group !== 'primary') return;
-    if (!this.#state.get(tab)?.loaded) this.#loadClassData(tab);
-    else this.#restorePendingChanges(tab);
+    if (!this.#state.get(tab)?.loaded) {
+      this.#loadClassData(tab);
+      return;
+    }
+    this.#restorePendingChanges(tab);
+    this.#applyResultVisibility(tab);
   }
 
   /**
@@ -366,14 +370,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       return Array.from(checkboxes)
         .filter((cb) => cb.checked)
         .map((cb) => cb.dataset.uuid);
-    const pending = this.#pendingChanges.get(classIdentifier);
-    if (pending?.size)
-      return Array.from(pending.entries())
-        .filter(([, checked]) => checked)
-        .map(([uuid]) => uuid);
-    const flag = this.actor.getFlag(MODULE.ID, FLAGS.PREPARED_SPELLS_BY_CLASS) || {};
-    const keys = Array.isArray(flag) ? [] : flag[classIdentifier] || [];
-    return keys.map((k) => k.split(':').slice(1).join(':'));
+    const uuids = new Set(SpellManager.getPreparedUuids(this.actor, classIdentifier));
+    for (const [uuid, checked] of this.#pendingChanges.get(classIdentifier) ?? []) {
+      if (checked) uuids.add(uuid);
+      else uuids.delete(uuid);
+    }
+    return [...uuids];
   }
 
   /** Capture current checkbox states for the active tab before switching away. */
@@ -385,6 +387,16 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     const changes = new Map();
     for (const cb of checkboxes) changes.set(cb.dataset.uuid, cb.checked);
     this.#pendingChanges.set(activeTab, changes);
+  }
+
+  /** Reduce the active tab's pending state to its unsaved ticks, so a reload keeps them and still shows newly saved spells. */
+  #keepUnsavedTicks() {
+    const activeTab = this.tabGroups.primary;
+    const checkboxes = this.#getPanelEl(activeTab)?.querySelectorAll('input[type="checkbox"][data-uuid]');
+    if (!checkboxes?.length) return;
+    const unsaved = Array.from(checkboxes).filter((cb) => cb.checked !== (cb.dataset.wasPrepared === 'true'));
+    if (unsaved.length) this.#pendingChanges.set(activeTab, new Map(unsaved.map((cb) => [cb.dataset.uuid, cb.checked])));
+    else this.#pendingChanges.delete(activeTab);
   }
 
   /**
@@ -411,7 +423,6 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   /** @override */
   _onClose(options) {
     super._onClose(options);
-    unbindFilterListeners();
     this.#state.clear();
     const { top, left, width, height } = this.position;
     game.settings.set(MODULE.ID, SETTINGS.SPELL_BOOK_POSITION, { top, left, width, height });
@@ -473,8 +484,8 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     const uuid = btn.dataset.uuid;
     if (!uuid) return;
     const wasFavorited = btn.classList.contains('favorited');
-    if (wasFavorited) await removeSpellFromActorFavorites(uuid, this.actor);
-    else await addSpellToActorFavorites(uuid, this.actor);
+    const saved = wasFavorited ? await removeSpellFromActorFavorites(uuid, this.actor) : await addSpellToActorFavorites(uuid, this.actor);
+    if (!saved) return;
     btn.classList.toggle('favorited');
     const icon = btn.querySelector('i');
     if (icon) icon.className = `${wasFavorited ? 'fa-regular' : 'fa-solid'} fa-star`;
@@ -789,23 +800,49 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     this.#renderReceipt(classIdentifier);
   }
 
-  /** Invalidate and reload every class tab currently loaded (e.g. after Class Rules changes). */
-  async reloadAllClasses() {
+  /**
+   * Invalidate and reload every class tab opened so far (e.g. after Class Rules changes). Unsaved ticks are kept.
+   * @param {object} [options] - Reload options
+   * @param {string[]} [options.discard] - Class ids whose unsaved ticks are dropped, because someone else saved their spells
+   */
+  async reloadAllClasses({ discard = [] } = {}) {
     if (this.#saving) {
       this.#reloadAfterSave = true;
       return;
     }
-    const tabIds = [...this.#state.keys()];
-    this.#state.clear();
+    this.#keepUnsavedTicks();
+    for (const classId of discard) {
+      this.#pendingChanges.delete(classId);
+      this.#tickOrder.delete(classId);
+    }
     SpellDataManager.invalidateCache(this.actor);
+    if (this.rendered) await this.#syncTabs();
+    const tabIds = [...this.#state.keys()];
     await Promise.all(tabIds.map((tabId) => this.#loadClassData(tabId)));
+  }
+
+  /** Rebuild the tab panels when the actor gained or lost a tab, e.g. after Force Wizard Mode was changed. */
+  async #syncTabs() {
+    const tabIds = Object.keys(this.#prepareTabs('primary'));
+    const panels = [...this.element.querySelectorAll('.spell-tab-panel')];
+    if (panels.length === tabIds.length && panels.every((panel) => tabIds.includes(panel.dataset.tab))) return;
+    for (const panel of panels) {
+      const tabId = panel.dataset.tab;
+      if (tabIds.includes(tabId)) continue;
+      panel.remove();
+      this.#state.delete(tabId);
+      this.#pendingChanges.delete(tabId);
+    }
+    if (!tabIds.includes(this.tabGroups.primary)) this.tabGroups.primary = tabIds[0] ?? null;
+    // Every panel lists all tabs in its footer, so they are all redrawn; the caller then loads the opened ones again
+    if (this.tabGroups.primary) this.#state.set(this.tabGroups.primary, { loaded: false });
+    await this.render({ parts: tabIds });
   }
 
   /** Re-render all loaded class panels using the current Details Customization settings. */
   async refreshDisplay() {
     for (const [tabId, state] of this.#state) {
       if (!state.loaded) continue;
-      state.resultIndex = 0;
       await this.#renderClassResults(tabId);
     }
   }
@@ -820,6 +857,8 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     const baseClass = this.#resolveClassId(tabId);
     const isLearn = this.#isLearnTab(tabId);
     const isGranted = this.#isGrantedTab(tabId);
+    const pendingLoad = { loaded: false };
+    this.#state.set(tabId, pendingLoad);
     let results = isGranted
       ? this.actor.itemTypes.spell.filter(isGrantedSpell)
       : isLearn
@@ -839,7 +878,9 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       }
       if (scrollOnly.length) results = [...scrollOnly, ...results];
     }
-    this.#state.set(tabId, { results, allResults: results, loaded: true });
+    // A newer load of this tab has taken over, or the window closed
+    if (this.#state.get(tabId) !== pendingLoad) return;
+    this.#state.set(tabId, { allResults: results, loaded: true });
     await this.#addFilterOptions(results);
     await this.#applyFilters(tabId, { preserveScroll: true });
     if (isLearn) await this.#updateWizardCounters(tabId);
@@ -863,13 +904,12 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     if (spinner) spinner.hidden = true;
     if (!state.allResults?.length) {
       listEl?.replaceChildren(this.#buildNoListNotice(tabId));
-      state.resultIndex = 0;
       return;
     }
     const rc = await this.#buildRenderContext(tabId);
     const groups = this.#isGrantedTab(tabId) ? this.#groupBySource(state.allResults) : this.#groupByLevel(state.allResults);
     const fragment = document.createDocumentFragment();
-    state.elements = new Map();
+    const elements = new Map();
     for (const group of groups) {
       if (!group.spells.length) continue;
       const levelHtml = await foundry.applications.handlebars.renderTemplate(TEMPLATES.COMPONENTS.SPELL_LEVEL, { ...group, spells: [] });
@@ -878,28 +918,29 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       const levelEl = levelTpl.content.firstElementChild;
       const spellList = levelEl.querySelector('.spell-list');
       const rendered = await Promise.all(group.spells.map((s) => this.#renderResult(s, rc)));
-      group.spells.forEach((spell, i) => state.elements.set(spell, rendered[i]));
+      group.spells.forEach((spell, i) => elements.set(spell, rendered[i]));
       spellList?.append(...rendered);
       fragment.appendChild(levelEl);
     }
+    if (this.#state.get(tabId) !== state) return;
     if (spinner) spinner.hidden = true;
     const savedScroll = preserveScroll ? listEl?.scrollTop || 0 : 0;
     listEl?.replaceChildren(fragment);
-    state.renderedResults = state.allResults;
+    state.elements = elements;
     this.#restorePendingChanges(tabId);
     this.#applyResultVisibility(tabId);
     if (savedScroll && listEl) listEl.scrollTop = Math.min(savedScroll, listEl.scrollHeight - listEl.clientHeight);
   }
 
   /**
-   * Hide rendered spells that the current filters exclude, and any level group left empty.
+   * Filter the rendered spells, then hide the excluded rows and any level group left empty.
    * @param {string} tabId - The tab id whose rendered results should be filtered
    */
   #applyResultVisibility(tabId) {
     const state = this.#state.get(tabId);
     const panel = this.#getPanelEl(tabId);
     if (!state?.elements || !panel) return;
-    const visible = new Set(state.results);
+    const visible = new Set(this.#filterResults(state));
     for (const [spell, el] of state.elements) el.hidden = !visible.has(spell);
     for (const levelEl of panel.querySelectorAll('.spell-list-items .spell-level')) levelEl.hidden = !levelEl.querySelector('.spell-list > li:not([hidden])');
   }
@@ -1047,6 +1088,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       costData,
       batchData: baseClass ? SpellManager.prepareBatchData(this.actor, baseClass) : null,
       userData: await loadUserSpellData(getTargetUserId(this.actor)),
+      favoriteSpells: getActorFavoriteSpells(this.actor),
       wizardSpellbook,
       scrollSpellMap,
       enabledElements: getEnabledPlayerElements(),
@@ -1091,9 +1133,9 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
    * @returns {Promise<HTMLElement>} The rendered `<li>` spell item element
    */
   async #renderResult(spell, rc) {
-    const { batchData, userData, wizardSpellbook, scrollSpellMap, classId: baseClass, isLearn, enabledElements, appState, costData } = rc;
+    const { batchData, userData, favoriteSpells, wizardSpellbook, scrollSpellMap, classId: baseClass, isLearn, enabledElements, appState, costData } = rc;
     const spellUuid = spell.uuid;
-    spell.favorited = !!userData?.[spellUuid]?.favorite;
+    spell.favorited = !!findActorSpellByUuid(spellUuid, this.actor, favoriteSpells);
     spell.hasNotes = !!userData?.[spellUuid]?.notes;
     const enriched = enrichSingleSpell(spell, this.actor, enabledElements, appState);
     try {
@@ -1336,7 +1378,6 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
         this.#cyclePropertyToggle(btn, -1);
       });
     }
-    bindFilterListeners(container);
     container.addEventListener('change', () => this.#applyFiltersForActive());
   }
 
@@ -1358,17 +1399,29 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
   }
 
   /**
-   * Apply search query and dropdown filters to a class's full result set, then re-render its panel.
+   * Apply the search query and filters to a class tab, rendering its rows first when needed.
    * @param {string} tabId - The tab id whose filters should be applied
    * @param {object} [options] - Filter options
-   * @param {boolean} [options.preserveScroll] - Keep the current scroll offset and result index (reload, not a filter change)
-   * @returns {Promise<void>} Resolves once the panel has been re-rendered
+   * @param {boolean} [options.preserveScroll] - Rebuild the rows and keep the current scroll offset (reload, not a filter change)
+   * @returns {Promise<void>} Resolves once the panel is up to date
    */
   async #applyFilters(tabId, { preserveScroll = false } = {}) {
     const state = this.#state.get(tabId);
-    if (!state) return;
+    if (!state?.loaded) return;
+    if (preserveScroll || !state.elements) return this.#renderClassResults(tabId, { preserveScroll });
+    this.#applyResultVisibility(tabId);
+    const listEl = this.#getPanelEl(tabId)?.querySelector('.spell-list-items');
+    if (listEl) listEl.scrollTop = 0;
+  }
+
+  /**
+   * Filter a tab's spells by the search query and sidebar filters. Reads the rendered rows, so call it after they are in place.
+   * @param {object} state - The tab's runtime state
+   * @returns {object[]} The spells to show
+   */
+  #filterResults(state) {
     const sidebar = this.element?.querySelector('.spell-book-sidebar');
-    if (!state.allResults?.length || !sidebar) return this.#renderClassResults(tabId, { preserveScroll });
+    if (!sidebar) return state.allResults;
     const query = sidebar.querySelector('[name="filter-name"]')?.value?.trim() || '';
     const filterState = getFilterState(sidebar.querySelector('.sidebar-filter-section'));
     const nameQuery = query.toLowerCase();
@@ -1381,7 +1434,7 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
     const maxLevel = filterState.maxLevel !== '' ? Number(filterState.maxLevel) : null;
     const minRange = filterState.minRange !== '' ? Number(filterState.minRange) : null;
     const maxRange = filterState.maxRange !== '' ? Number(filterState.maxRange) : null;
-    state.results = state.allResults.filter((spell) => {
+    return state.allResults.filter((spell) => {
       if (nameQuery && !spell.name.toLowerCase().includes(nameQuery)) return false;
       const level = spell.system?.level ?? 0;
       if (minLevel !== null && level < minLevel) return false;
@@ -1407,17 +1460,13 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
         if (minRange !== null && r < minRange) return false;
         if (maxRange !== null && r > maxRange) return false;
       }
-      const el = state.elements?.get(spell);
-      if (filterState.prepared && !(el?.querySelector('input[type="checkbox"][data-uuid]')?.checked ?? spell.preparation?.prepared)) return false;
+      const el = state.elements.get(spell);
+      // Learn and Granted rows have no preparation checkbox, so Prepared Only leaves them alone
+      if (filterState.prepared && el?.querySelector('input[type="checkbox"][data-uuid]')?.checked === false) return false;
       if (filterState.favorited && !(el?.querySelector('.spell-favorite-toggle')?.classList.contains('favorited') ?? spell.favorited)) return false;
       if (filterState.affordable && state.costData && !this.#getSpellCost(spell, state.costData).affordable) return false;
       return true;
     });
-    if (!preserveScroll) state.resultIndex = 0;
-    if (preserveScroll || state.renderedResults !== state.allResults) return this.#renderClassResults(tabId, { preserveScroll });
-    this.#applyResultVisibility(tabId);
-    const listEl = this.#getPanelEl(tabId)?.querySelector('.spell-list-items');
-    if (listEl) listEl.scrollTop = 0;
   }
 
   /**
@@ -1442,7 +1491,6 @@ export class SpellBook extends HandlebarsApplicationMixin(ApplicationV2) {
       for (const btn of filterSection.querySelectorAll('.prop-toggle')) btn.dataset.state = 'ignore';
       for (const input of filterSection.querySelectorAll('input[type="text"], input[type="number"]')) input.value = '';
     }
-    clearFilterState();
     if (event.shiftKey) {
       for (const tabId of this.#state.keys()) {
         if (this.#isLearnTab(tabId) || this.#isGrantedTab(tabId)) continue;

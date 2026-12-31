@@ -130,7 +130,7 @@ export class PartyMode {
     if (!actor.testUserPermission(game.user, 'OBSERVER')) return false;
     return actor.itemTypes.spell.some((s) => {
       const sourceUuid = s._stats?.compendiumSource || s.flags?.core?.sourceId || s.uuid;
-      return sourceUuid === spellUuid && (s.system?.prepared === 1 || ALWAYS_AVAILABLE_METHODS.includes(s.system?.method));
+      return sourceUuid === spellUuid && this.#isPrepared(s);
     });
   }
 
@@ -185,6 +185,17 @@ export class PartyMode {
   }
 
   /**
+   * Check if a spell item counts as prepared.
+   * @param {object} spell - The spell item
+   * @param {boolean} [alwaysAvailable] - Also count always/innate/at-will methods as prepared
+   * @returns {boolean} Whether the spell is prepared
+   * @private
+   */
+  static #isPrepared(spell, alwaysAvailable = true) {
+    return spell.system?.prepared > 0 || (alwaysAvailable && ALWAYS_AVAILABLE_METHODS.includes(spell.system?.method));
+  }
+
+  /**
    * Build known/prepared spell entries for the actor spells matching a filter.
    * @param {object} actor - The actor document
    * @param {Function} filter - Predicate applied to each spell item
@@ -197,7 +208,7 @@ export class PartyMode {
     const prepared = [];
     for (const spell of actor.itemTypes.spell.filter(filter)) {
       const sourceUuid = spell._stats?.compendiumSource || spell.flags?.core?.sourceId || spell.uuid;
-      const isPrepared = spell.system?.prepared === 1 || (alwaysAvailable && ALWAYS_AVAILABLE_METHODS.includes(spell.system?.method));
+      const isPrepared = this.#isPrepared(spell, alwaysAvailable);
       const entry = { uuid: spell.uuid, sourceUuid, name: spell.name, level: spell.system?.level, prepared: isPrepared, searchTerms: this.#buildSearchTerms(spell) };
       known.push(entry);
       if (isPrepared) prepared.push(entry);
@@ -291,6 +302,7 @@ export class PartyMode {
     return {
       totalSpells: 0,
       totalPreparedSpells: 0,
+      preparedCopies: 0,
       damageDistribution: [],
       concentrationSpells: 0,
       concentrationPercentage: 0,
@@ -328,7 +340,6 @@ export class PartyMode {
   static #initializeCollectors() {
     return {
       allSpells: new Set(),
-      allPreparedSpells: new Set(),
       damageTypes: {},
       spellSchools: {},
       spellLevels: Array(10).fill(0),
@@ -353,7 +364,7 @@ export class PartyMode {
     const actorStats = { concentrationCount: 0, ritualCount: 0, damageTypes: new Set(), preparedCount: 0 };
     for (const bucket of this.#getSpellBuckets(actor)) {
       for (const spell of bucket.spells.known) {
-        collectors.allSpells.add(spell.sourceUuid);
+        collectors.allSpells.add(spell.name);
         if (spell.prepared) {
           actorStats.preparedCount++;
           this.#analyzeSpell(spell, actor.name, analysis, collectors, actorStats);
@@ -387,11 +398,11 @@ export class PartyMode {
   static #analyzeSpell(spell, actorName, analysis, collectors, actorStats) {
     const doc = fromUuidSync(spell.uuid);
     if (!doc) return;
-    collectors.allPreparedSpells.add(spell.sourceUuid);
     const props = this.#extractSpellProperties(doc);
     const spellRef = `${actorName}: ${doc.name}`;
     if (!collectors.preparedSpellsByName.has(doc.name)) collectors.preparedSpellsByName.set(doc.name, []);
-    collectors.preparedSpellsByName.get(doc.name).push(actorName);
+    const owners = collectors.preparedSpellsByName.get(doc.name);
+    if (!owners.includes(actorName)) owners.push(actorName);
     if (props.isConcentration) {
       collectors.concentrationCount++;
       actorStats.concentrationCount++;
@@ -474,6 +485,23 @@ export class PartyMode {
   }
 
   /**
+   * Whole percentages that add up. Points lost or gained by rounding go to the largest rows, one each.
+   * @param {number[]} counts - Count per row
+   * @param {number} total - What the counts are a share of
+   * @returns {number[]} Percentage per row
+   * @private
+   */
+  static #toPercentages(counts, total) {
+    if (!total) return counts.map(() => 0);
+    const sum = (values) => values.reduce((acc, value) => acc + value, 0);
+    const percentages = counts.map((count) => Math.round((count / total) * 100));
+    const leftover = Math.round((sum(counts) / total) * 100) - sum(percentages);
+    const largest = [...counts.keys()].sort((a, b) => counts[b] - counts[a]).slice(0, Math.abs(leftover));
+    for (const row of largest) percentages[row] += Math.sign(leftover);
+    return percentages;
+  }
+
+  /**
    * Aggregate raw collector data into the final analysis structure.
    * @param {object} analysis - Analysis structure
    * @param {object} collectors - Data collectors
@@ -481,9 +509,10 @@ export class PartyMode {
    */
   static #processCollectedData(analysis, collectors) {
     analysis.totalSpells = collectors.allSpells.size;
-    analysis.totalPreparedSpells = collectors.allPreparedSpells.size;
+    analysis.totalPreparedSpells = collectors.preparedSpellsByName.size;
+    analysis.preparedCopies = collectors.spellLevels.reduce((sum, count) => sum + count, 0);
     analysis.concentrationSpells = collectors.concentrationCount;
-    analysis.concentrationPercentage = analysis.totalPreparedSpells > 0 ? Math.round((collectors.concentrationCount / analysis.totalPreparedSpells) * 100) : 0;
+    analysis.concentrationPercentage = analysis.preparedCopies > 0 ? Math.round((collectors.concentrationCount / analysis.preparedCopies) * 100) : 0;
     analysis.ritualSpells = collectors.ritualCount;
     analysis.damageDistribution = Object.entries(collectors.damageTypes).map(([type, count]) => ({
       type,
@@ -492,19 +521,21 @@ export class PartyMode {
       members: analysis.memberContributions.damageTypes.get(type) || []
     }));
     game.i18n.sortObjects(analysis.damageDistribution, 'localizedType');
-    analysis.spellSchoolDistribution = Object.entries(collectors.spellSchools).map(([school, count]) => ({
+    const schoolShares = this.#toPercentages(Object.values(collectors.spellSchools), analysis.preparedCopies);
+    analysis.spellSchoolDistribution = Object.entries(collectors.spellSchools).map(([school, count], i) => ({
       school,
       localizedSchool: _loc(`DND5E.School${school.charAt(0).toUpperCase()}${school.slice(1).toLowerCase()}`) || school,
       count,
-      percentage: analysis.totalPreparedSpells > 0 ? Math.round((count / analysis.totalPreparedSpells) * 100) : 0,
+      percentage: schoolShares[i],
       members: analysis.memberContributions.schools.get(school) || []
     }));
     game.i18n.sortObjects(analysis.spellSchoolDistribution, 'localizedSchool');
+    const levelShares = this.#toPercentages(collectors.spellLevels, analysis.preparedCopies);
     analysis.spellLevelDistribution = collectors.spellLevels
       .map((count, level) => ({
         level,
         count,
-        percentage: analysis.totalPreparedSpells > 0 ? Math.round((count / analysis.totalPreparedSpells) * 100) : 0,
+        percentage: levelShares[level],
         localizedLevel: level === 0 ? _loc('DND5E.SpellLevel0') : _loc(`DND5E.SpellLevel${level}`),
         members: analysis.memberContributions.spellLevels.get(level) || []
       }))
@@ -542,7 +573,7 @@ export class PartyMode {
    */
   static #generateRecommendations(analysis) {
     const recs = [];
-    const totalPrepared = analysis.totalPreparedSpells || 0;
+    const totalPrepared = analysis.preparedCopies;
     if (analysis.concentrationPercentage > 70) recs.push('SPELLBOOK.Party.Recommendations.HighConcentration');
     if (analysis.ritualSpells < 3 && analysis.totalSpells > 20) recs.push('SPELLBOOK.Party.Recommendations.LowRituals');
     if (analysis.duplicateSpells.length > 0) recs.push('SPELLBOOK.Party.Recommendations.DuplicateSpells');
