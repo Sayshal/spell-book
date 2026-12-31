@@ -1,4 +1,11 @@
 ## Bug Fixes
 
-- Fix a short rest that grants no swaps showing the swap prompt again for an unused long-rest swap.
-- Fix the swap prompt opening for the GM when the GM runs a rest on a player's character. It now opens for an online player owner and falls back to the GM only when no player owner is online.
+- Fix two chat card style rules that added slight overhead to page updates during combat while the chat tab was open, even with no Spell Book cards in chat. Card appearance is unchanged.
+
+## Changes
+
+- Update development dependencies. No in-game effect.
+
+## Documentation
+
+- README now shows the banner at the top, with the hero screenshot moved down above "What You Get".
